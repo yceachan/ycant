@@ -1,0 +1,91 @@
+name: Desktop
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  editor:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm test
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - run: npm ci
+      - run: cargo test --manifest-path src-tauri/Cargo.toml --release --locked
+      - run: npm run tauri -- build --ci --bundles nsis
+      - run: npm run tauri -- bundle --ci --bundles nsis -c tests/upgrade.json
+      - run: ./tests/windows.ps1
+      - name: Checksum
+        shell: bash
+        run: |
+          cp src-tauri/target/release/bundle/nsis/*0.1.0*setup.exe .
+          sha256sum *.exe > SHA256SUMS
+          git rev-parse HEAD > COMMIT
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-x64
+          path: |
+            *.exe
+            SHA256SUMS
+            COMMIT
+            windows.png
+  fedora:
+    runs-on: ubuntu-latest
+    container: fedora:44
+    timeout-minutes: 45
+    steps:
+      - run: dnf install -y git gcc gcc-c++ make curl-minimal pkgconf-pkg-config webkit2gtk4.1-devel gtk3-devel openssl-devel librsvg2-devel rpm-build libappindicator-gtk3-devel xorg-x11-server-Xvfb xorg-x11-xauth dbus-daemon libXtst ImageMagick google-noto-sans-cjk-vf-fonts python3
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - run: npm ci
+      - run: cargo test --manifest-path src-tauri/Cargo.toml --release --locked
+      - run: npm run tauri -- build --ci --bundles rpm
+      - run: npm run tauri -- bundle --ci --bundles rpm -c tests/upgrade.json
+      - name: Install, upgrade, edit and erase in the disposable container
+        shell: bash
+        run: |
+          set -euxo pipefail
+          dir=src-tauri/target/release/bundle/rpm
+          rpm -ivh "$dir"/*0.0.9*.rpm
+          rpm -Uvh "$dir"/*0.1.0*.rpm
+          rpm -q ycant | grep 0.1.0
+          GDK_BACKEND=x11 LIBGL_ALWAYS_SOFTWARE=1 WEBKIT_DISABLE_DMABUF_RENDERER=1 WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1 xvfb-run -a -s "-screen 0 1100x900x24" dbus-run-session -- python3 tests/fedora.py /usr/bin/ycant
+          rpm -e ycant
+          test ! -e /usr/bin/ycant
+          cp "$dir"/*0.1.0*.rpm .
+          sha256sum *.rpm > SHA256SUMS
+          echo "$GITHUB_SHA" > COMMIT
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: fedora-x86_64
+          path: |
+            *.rpm
+            SHA256SUMS
+            COMMIT
+            fedora.png

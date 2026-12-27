@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>ycant</title>
+    <link rel="icon" href="/mark.svg" />
+  </head>
+  <body>
+    <header>
+      <img src="/mark.svg" alt="ycant" width="26" height="26" />
+      <nav aria-label="文件">
+        <button id="new" title="新建 Ctrl+N">新建</button>
+        <button id="open" title="打开 Ctrl+O">打开</button>
+        <button id="save" title="保存 Ctrl+S">保存</button>
+        <button id="as" title="另存为 Ctrl+Shift+S">另存为</button>
+      </nav>
+      <strong id="name"></strong>
+      <nav aria-label="编辑">
+        <button id="undo" title="撤销 Ctrl+Z">↶</button>
+        <button id="redo" title="重做 Ctrl+Shift+Z">↷</button>
+        <button id="find" title="查找 Ctrl+F">查找</button>
+        <button id="mode" aria-pressed="false" title="切换源码 Ctrl+/">
+          源码
+        </button>
+      </nav>
+    </header>
+    <main></main>
+    <footer>
+      <span id="status" role="status"></span><span id="count"></span>
+    </footer>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
