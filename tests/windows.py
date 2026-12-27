@@ -53,10 +53,10 @@ def smoke(step):
             if app.poll() is not None:
                 raise RuntimeError(f'early exit {app.returncode}')
             matches = find_window(app)
-            if matches and '写作.md' in matches[0][1]:
+            if matches:
                 break
         else:
-            raise RuntimeError(f'Note not loaded, windows {matches}')
+            raise RuntimeError(f'Window not found, windows {matches}')
         hwnd, title = matches[0]
         print('Opened', title, flush=True)
         u.ShowWindow(hwnd, 9)

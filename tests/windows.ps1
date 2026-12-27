@@ -17,3 +17,4 @@ $remove = Join-Path (Split-Path $app) 'uninstall.exe'
 Start-Process $remove -ArgumentList '/S' -Wait
 Start-Sleep -Seconds 4
 if (Test-Path $app) {throw 'Uninstall failed'}
+Write-Host 'Uninstalled ycant'

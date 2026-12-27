@@ -127,9 +127,35 @@ try {
   await page.keyboard.insertText("```mermaid\ngraph TD\nA[\n```\n\nEnd");
   await wait(".diagnostic:not(:empty)");
   assert.match(await page.locator(".cm-content").innerText(), /A\[/);
+  await page.evaluate(() => (window.discard = true));
+  await click("new");
+  const prefix = "正文段落\n\n".repeat(90);
+  await page.keyboard.insertText(
+    prefix + "```mermaid\ngraph TD\nA --> B\n```\n\nEnd",
+  );
+  await wait("[data-node=B]");
+  await page.locator("[data-node=A]").click();
+  await page.locator(".editing").filter({ hasText: "A --> B" }).click();
+  await key("End");
+  const scroll = () =>
+    page.locator(".cm-scroller").evaluate((el) => el.scrollTop);
+  const top = await scroll();
+  assert.ok(top > 0);
+  await page.keyboard.insertText("[刷新]");
+  await wait('[data-node=B]:has-text("刷新")');
+  assert.ok(Math.abs((await scroll()) - top) < 2);
+  await page.keyboard.insertText(" --> C");
+  await key("Control+s");
+  assert.equal(
+    await page.evaluate(() => saved),
+    prefix + "```mermaid\ngraph TD\nA --> B[刷新] --> C\n```\n\nEnd",
+  );
+  await key("Control+n");
+  await wait(".cm-placeholder");
+  assert.equal(await page.locator(".diagram").count(), 0);
   assert.deepEqual(errors, []);
   console.log(
-    "Round trip, diagrams, IME, clipboard, history, find and save errors passed",
+    "Round trip, diagrams, IME, clipboard, history, find, cursor, scroll and save errors passed",
   );
 } finally {
   await browser.close();
