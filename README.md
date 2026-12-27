@@ -35,7 +35,7 @@ npm run tauri -- build --ci --bundles nsis
 
 - [main.ts](src/main.ts) 负责编辑命令和未保存保护，[document.ts](src/document.ts) 按编辑事务保留原文换行。
 - [preview.ts](src/preview.ts) 用语法树定位排版范围，按围栏位置映射保留图表实例。[Rust 后端](src-tauri/src/main.rs) 管理系统对话框、当前路径、图片范围和原子替换。
-- [引擎构建包](vendor/) 来自 [pele-elk-enhance 4b061a8](https://github.com/yceachan/pele-elk-enhance/commit/4b061a807996a50adab9ebead66492873ae5b64f) 的 npm pack，依赖版本及完整性由 package-lock.json 锁定。更新时重新构建、打包并安装 tgz。
+- [引擎构建包](vendor/) 来自 [pele-elk-enhance 0.1.1 · 7b55573](https://github.com/yceachan/pele-elk-enhance/commit/7b55573e7b04e85255d82070d751da19c0ce468c) 的 npm pack，依赖版本及完整性由 package-lock.json 锁定。更新时重新构建、打包并安装 tgz。
 - `npx playwright install chromium` 后运行 `npm test` 验证浏览器写作流程。执行 `cargo test --release --locked --manifest-path src-tauri/Cargo.toml` 验证文件读写。安装、升级和卸载在 CI 隔离环境执行。
 
 代码采用 [MIT](LICENSE)。引擎内 ELK Worker 的 EPL-2.0 及来源见包内 NOTICE、dist/ELK-LICENSE.md。

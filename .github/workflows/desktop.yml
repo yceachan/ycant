@@ -27,17 +27,19 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
+          cache-on-failure: true
       - run: npm ci
       - run: cargo test --manifest-path src-tauri/Cargo.toml --release --locked
       - run: npm run tauri -- build --ci --bundles nsis
       - run: npm run tauri -- bundle --ci --bundles nsis -c tests/upgrade.json
-      - run: ./tests/windows.ps1
       - name: Checksum
         shell: bash
         run: |
           cp src-tauri/target/release/bundle/nsis/*0.1.0*setup.exe .
           sha256sum *.exe > SHA256SUMS
           git rev-parse HEAD > COMMIT
+      - run: python -m pip install Pillow==11.3.0
+      - run: ./tests/windows.ps1
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -46,7 +48,7 @@ jobs:
             *.exe
             SHA256SUMS
             COMMIT
-            windows.png
+            windows-*.png
   fedora:
     runs-on: ubuntu-latest
     container: fedora:44
@@ -62,6 +64,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
+          cache-on-failure: true
       - run: npm ci
       - run: cargo test --manifest-path src-tauri/Cargo.toml --release --locked
       - run: npm run tauri -- build --ci --bundles rpm

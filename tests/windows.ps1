@@ -11,7 +11,7 @@ function Install-Ycant([string]$Version) {
 }
 Install-Ycant '0.0.9'
 Install-Ycant '0.1.0'
-node tests/windows.mjs $app
+python tests/windows.py $app
 if ($LASTEXITCODE) {throw 'WebView2 smoke failed'}
 $remove = Join-Path (Split-Path $app) 'uninstall.exe'
 Start-Process $remove -ArgumentList '/S' -Wait
