@@ -233,7 +233,7 @@ try {
   await wait(".math .katex");
   await wait(".display .katex-display");
   await wait(".hljs-keyword");
-  assert.equal(await page.locator("#headings button").count(), 2);
+  assert.equal(await page.locator("#headings .outline-label").count(), 2);
   assert.equal(await page.locator(".list-item").count(), 0);
   await page.locator(".copy").first().click();
   await wait(".copy:has-text('已复制')");
@@ -277,15 +277,13 @@ try {
           type: "image/png",
         }),
       );
-      document
-        .querySelector(".cm-content")
-        .dispatchEvent(
-          new ClipboardEvent("paste", {
-            clipboardData,
-            bubbles: true,
-            cancelable: true,
-          }),
-        );
+      document.querySelector(".cm-content").dispatchEvent(
+        new ClipboardEvent("paste", {
+          clipboardData,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
     };
     pasteImage(false);
   });
@@ -303,6 +301,135 @@ try {
   assert.match(await page.locator("#status").innerText(), /上传失败/);
   console.log(
     "Nested lists, math, outline, file navigation, code copy and upload passed",
+  );
+  await click("new");
+  const title = "多通道采样记录与传输路径的连续测量和数据校准";
+  const quoted = "/* begin\n   end */\n\nconst sample = 42;";
+  const article = [
+    "---",
+    "title: 测试",
+    "# YAML comment",
+    "tags: [adc, dac]",
+    "---",
+    "",
+    "# " + title,
+    "",
+    "## 记录",
+    "",
+    "### 采样",
+    "",
+    "> [!note]",
+    ">",
+    "> **读数**",
+    ">",
+    "> ```js",
+    ...quoted.split("\n").map((row) => "> " + row),
+    "> ```",
+    "",
+    "---",
+    "",
+    "> [!WARNING] 量程",
+    "> 检查",
+    "",
+    "```mermaid",
+    "flowchart LR",
+    "A[模拟信号输入] --> B[传感器调理电路] --> C[模拟数字转换器] --> D[采样结果存储] --> E[上位机数据分析]",
+    "```",
+    "",
+    "## 结束",
+    "",
+    "End",
+  ].join("\r\n");
+  await page.evaluate((text) => (window.saved = text), article);
+  await click("open");
+  await wait(".metadata .hljs-attr");
+  assert.deepEqual(await page.locator(".outline-label").allTextContents(), [
+    title,
+    "记录",
+    "采样",
+    "结束",
+  ]);
+  const root = page.locator(".level-1 .outline-label");
+  assert.ok(
+    await root.evaluate(
+      (el) => el.scrollWidth <= el.clientWidth && el.clientHeight > 40,
+    ),
+  );
+  await wait(".alert-note .alert-title:has-text('Note')");
+  await wait(".alert-warning .alert-title:has-text('Warning')");
+  await wait(".alert .hljs-number");
+  assert.doesNotMatch(
+    (await page.locator(".alert").allTextContents()).join(""),
+    />|!note|!WARNING/,
+  );
+  await page.locator(".alert .copy").click();
+  await wait(".copy:has-text('已复制')");
+  assert.equal(
+    await page.evaluate(() => navigator.clipboard.readText()),
+    quoted,
+  );
+  assert.equal(await page.locator(".rule").count(), 1);
+  await page.locator(".rule").click();
+  await wait(".cm-line:not(.metadata):has-text('---')");
+  await click("mode");
+  await wait(".cm-line:has-text('[!note]')");
+  assert.equal(await page.locator(".metadata").count(), 0);
+  await key("Control+End");
+  await click("mode");
+  await wait(".rule");
+  await wait("[data-node=E]");
+  await page.setViewportSize({ width: 400, height: 950 });
+  const chart = page.locator(".diagram svg").first();
+  await page.waitForFunction(() => {
+    const svg = document.querySelector(".diagram svg");
+    return (
+      svg &&
+      svg.clientWidth > 0 &&
+      svg.clientWidth <= 360 &&
+      svg.clientWidth < svg.viewBox.baseVal.width
+    );
+  });
+  const fits = () =>
+    chart.evaluate(
+      (el) => el.parentElement.scrollWidth === el.parentElement.clientWidth,
+    );
+  assert.ok(await fits());
+  await page.locator(".diagram button:has-text('原寸')").click();
+  assert.equal(await fits(), false);
+  assert.ok(
+    await page
+      .locator(".cm-scroller")
+      .evaluate((el) => el.scrollWidth <= el.clientWidth),
+  );
+  await page.locator(".diagram button:has-text('全图')").click();
+  assert.ok(await fits());
+  await page.setViewportSize({ width: 980, height: 1220 });
+  await wait(".outline-label");
+  await click("save");
+  assert.equal(await page.evaluate(() => saved), article);
+  await page.locator(".level-3 .outline-label").click();
+  const branch = page.locator(".level-2 .fold");
+  await branch.click();
+  assert.equal(
+    await page.locator(".level-3 .outline-label").isVisible(),
+    false,
+  );
+  assert.equal(
+    await page.locator("#headings [aria-current]").textContent(),
+    "记录",
+  );
+  await page.locator(".level-1 .fold").click();
+  assert.equal(await page.locator(".outline-label:visible").count(), 1);
+  await page.locator(".level-1 .fold").click();
+  await root.click();
+  await key("End");
+  await page.keyboard.insertText("一");
+  assert.equal(await branch.getAttribute("aria-expanded"), "false");
+  await branch.click();
+  await page.locator(".level-3 .outline-label").click();
+  assert.match(await page.locator("#count").innerText(), /第 11 行/);
+  console.log(
+    "Front matter, quoted fences, alerts, rules, narrow diagrams and outline folding passed",
   );
   assert.deepEqual(errors, []);
   console.log(

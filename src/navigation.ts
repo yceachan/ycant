@@ -1,3 +1,4 @@
+import type { ChangeDesc } from "@codemirror/state";
 import { invoke } from "@tauri-apps/api/core";
 import {
   createElement,
@@ -151,12 +152,18 @@ export function navigation(
   }
   get("folder").onclick = () => void refresh(true);
   get("reload").onclick = () => void refresh();
-  let headings: Heading[] = [];
   const list = get("headings");
+  let headings: Heading[] = [];
+  let labels: HTMLButtonElement[] = [];
+  let collapsed = new Set<number>();
+  let cursor = 0;
+
   function highlight(pos: number) {
+    cursor = pos;
     let i = headings.length - 1;
     while (i >= 0 && headings[i].pos > pos) i--;
-    const active = list.children[i];
+    while (i >= 0 && labels[i].closest("[hidden].outline-children")) i--;
+    const active = labels[i];
     const old = list.querySelector("[aria-current]");
     if (old === active) return;
     old?.removeAttribute("aria-current");
@@ -164,6 +171,43 @@ export function navigation(
     if (active && !list.hidden && !panel.hidden)
       active.scrollIntoView({ block: "nearest" });
   }
+
+  function outlineRow(h: Heading, parent: HTMLElement, hasChildren: boolean) {
+    const row = document.createElement("div");
+    row.className = "outline-row level-" + h.level;
+    const label = document.createElement("button");
+    label.className = "outline-label";
+    label.textContent = label.title = h.text;
+    label.onclick = () => {
+      jump(h.pos);
+      if (narrow.matches) show(false);
+    };
+    row.append(label);
+    labels.push(label);
+    parent.append(row);
+    if (!hasChildren) return;
+    const toggle = document.createElement("button");
+    toggle.className = "fold";
+    toggle.append(createElement(ChevronRight));
+    row.prepend(toggle);
+    const group = document.createElement("div");
+    group.className = "outline-children";
+    parent.append(group);
+    function showChildren(show: boolean) {
+      group.hidden = !show;
+      toggle.setAttribute("aria-expanded", String(show));
+      toggle.setAttribute("aria-label", (show ? "折叠" : "展开") + h.text);
+    }
+    showChildren(!collapsed.has(h.pos));
+    toggle.onclick = () => {
+      if (group.hidden) collapsed.delete(h.pos);
+      else collapsed.add(h.pos);
+      showChildren(group.hidden);
+      highlight(cursor);
+    };
+    return group;
+  }
+
   return {
     toggle() {
       show(panel.hidden);
@@ -173,20 +217,22 @@ export function navigation(
       if (!get("tree").hidden) void refresh();
     },
     highlight,
-    update(items: Heading[], pos: number) {
+    update(items: Heading[], pos: number, changes?: ChangeDesc) {
+      const previous = new Set<number>();
+      if (changes)
+        for (const at of collapsed) previous.add(changes.mapPos(at, 1));
+      collapsed = new Set();
       headings = items;
+      labels = [];
       list.replaceChildren();
       if (!items.length) list.textContent = "暂无标题";
-      for (const h of items) {
-        const row = document.createElement("button");
-        row.style.paddingLeft = 12 + (h.level - 1) * 14 + "px";
-        row.className = "level-" + h.level;
-        row.textContent = row.title = h.text;
-        row.onclick = () => {
-          jump(h.pos);
-          if (narrow.matches) show(false);
-        };
-        list.append(row);
+      const stack = [{ level: 0, group: list }];
+      for (const [i, h] of items.entries()) {
+        while (stack.at(-1)!.level >= h.level) stack.pop();
+        const children = items[i + 1]?.level > h.level;
+        if (children && previous.has(h.pos)) collapsed.add(h.pos);
+        const group = outlineRow(h, stack.at(-1)!.group, children);
+        if (group) stack.push({ level: h.level, group });
       }
       highlight(pos);
     },

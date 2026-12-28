@@ -1,5 +1,6 @@
 import { WidgetType, Decoration } from "@codemirror/view";
 import type { Range } from "@codemirror/state";
+import type { SyntaxNode } from "@lezer/common";
 import { Copy, Check, createElement } from "lucide";
 import { common, createLowlight } from "lowlight";
 
@@ -23,7 +24,27 @@ export function highlight(code: string, language: string) {
     }
   }
   walk(lowlight.highlight(language, code).children);
-  return tokens;
+  return tokens.sort((a, b) => a.from - b.from);
+}
+
+// Quoted fences split the code at each ">" prefix. Highlight the joined
+// text once, then split multiline tokens around those source gaps.
+export function* codeRanges(parts: SyntaxNode[], spans: Range<Decoration>[]) {
+  let offset = 0,
+    first = 0;
+  for (const part of parts) {
+    const end = offset + part.to - part.from;
+    while (first < spans.length && spans[first].to <= offset) first++;
+    for (let i = first; i < spans.length && spans[i].from < end; i++) {
+      const { from, to, value } = spans[i];
+      if (to > offset)
+        yield value.range(
+          part.from + Math.max(from - offset, 0),
+          part.from + Math.min(to, end) - offset,
+        );
+    }
+    offset = end;
+  }
 }
 
 export class CopyCode extends WidgetType {

@@ -31,6 +31,7 @@ body {
   height: 100vh;
   margin: 0;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr) auto;
   overflow: hidden;
 }
@@ -106,8 +107,7 @@ button[disabled] {
   color: var(--accent);
 }
 #name,
-#panel button span,
-#headings button {
+#panel button span {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -155,7 +155,7 @@ button[disabled] {
   font-size: 14px;
   scrollbar-width: thin;
 }
-#headings button,
+#headings .outline-label,
 #entries button {
   width: 100%;
   justify-content: flex-start;
@@ -163,16 +163,52 @@ button[disabled] {
   font-size: 14px;
   min-height: 32px;
 }
-#headings button {
-  display: block;
-  font-family: var(--serif);
-  padding-block: 5px;
-}
-#headings .level-1 {
-  font: 600 14px var(--sans);
+#headings {
+  padding: 12px 6px;
   color: var(--ink);
 }
-#headings [aria-current],
+.outline-row {
+  display: grid;
+  grid-template-columns: 19px minmax(0, 1fr);
+  border-radius: 5px;
+}
+.outline-children {
+  padding-left: 15px;
+}
+#headings .outline-label {
+  grid-column: 2;
+  display: block;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  font: 14px/1.48 var(--sans);
+  color: inherit;
+  padding: 5px 6px 5px 1px;
+}
+#headings .level-1 .outline-label {
+  font-size: 15px;
+  font-weight: 600;
+}
+#headings .outline-label[aria-current] {
+  font-weight: 650;
+  color: var(--accent);
+}
+.outline-row:hover,
+.outline-row:has([aria-current]) {
+  background: var(--soft);
+}
+.outline-row button {
+  background: transparent;
+}
+.fold {
+  align-self: start;
+  padding: 0;
+}
+.fold svg {
+  width: 15px;
+}
+.fold[aria-expanded="true"] svg {
+  transform: rotate(90deg);
+}
 #entries [aria-current] {
   color: var(--accent);
 }
@@ -284,9 +320,70 @@ th {
   padding-left: 1em;
   color: var(--muted);
 }
+.cm-editor .metadata {
+  font: 13px/1.7 var(--mono);
+  color: var(--muted);
+  padding: 0 16px;
+  background: var(--wash);
+}
+.metadata .hljs-attr {
+  color: var(--accent);
+  font-weight: 600;
+}
+.metadata .hljs-string {
+  color: var(--ink);
+}
+.cm-editor .metadata:has(+ .metadata.delimiter):has(> br:only-child),
+.cm-editor .metadata.delimiter {
+  line-height: 10px;
+  font-size: 0;
+}
+.cm-editor .rule {
+  background: linear-gradient(var(--line), var(--line)) center / 100% 2px
+    no-repeat;
+  min-height: 24px;
+}
+.cm-editor .alert {
+  --tone: #39668b;
+  border-color: var(--tone);
+  background: color-mix(in srgb, var(--tone) 5%, var(--paper));
+  color: var(--ink);
+  padding-right: 1em;
+}
+.cm-editor .alert-tip,
+.cm-editor .alert-hint {
+  --tone: #28715d;
+}
+.cm-editor .alert-important,
+.cm-editor .alert-revision {
+  --tone: #765286;
+}
+.cm-editor .alert-warning {
+  --tone: #996014;
+}
+.cm-editor .alert-caution {
+  --tone: #aa403b;
+}
+.cm-editor .alert.quote-start {
+  padding-top: 7px;
+}
+.cm-editor .alert.quote-end {
+  padding-bottom: 7px;
+}
+.alert-title {
+  color: var(--tone);
+  font-weight: 650;
+  margin-right: 0.5em;
+}
+.cm-editor .alert:has(> br:only-child) {
+  line-height: 0.5;
+}
 .cm-editor .list-item {
   padding: 0.13em 0 0.13em calc((var(--indent) + 1) * 1.55em);
   text-indent: -1.32em;
+}
+.cm-editor .quote.list-item {
+  padding-left: calc(1em + (var(--indent) + 1) * 1.55em);
 }
 .bullet {
   font-size: 0;
@@ -337,6 +434,10 @@ code {
   border-radius: 0 0 8px 8px;
   line-height: 1.2;
   color: var(--muted);
+}
+.cm-editor .quote.code-line {
+  border-radius: 0;
+  border-left-color: var(--tone, #d2c8bc);
 }
 .copy {
   position: absolute;
@@ -394,16 +495,26 @@ div.preview {
 }
 .diagram {
   position: relative;
-  padding: 10px 0;
+  padding: 26px 0 8px;
+}
+/* The engine retains its measured viewBox. Only the reading viewport fits. */
+.diagram.fit > div svg {
+  max-width: 100% !important;
+  height: auto !important;
 }
 .diagram aside {
   display: flex;
   position: absolute;
-  right: 3px;
-  top: 4px;
+  right: 0;
+  top: 0;
   background: var(--paper);
   opacity: 0;
 }
+.diagram aside button {
+  font: 12px var(--sans);
+  min-height: 24px;
+}
+.diagram:not(.fit) aside,
 .diagram:hover aside,
 .diagram:focus-within aside {
   opacity: 1;
@@ -448,6 +559,9 @@ footer {
   white-space: pre-wrap;
 }
 @media (max-width: 720px) {
+  .diagram aside {
+    opacity: 1;
+  }
   header {
     padding: 5px 7px;
   }

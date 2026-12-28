@@ -4,6 +4,14 @@ import { EditorSelection, type Text } from "@codemirror/state";
 import type { Command } from "@codemirror/view";
 import type { Heading } from "./navigation";
 
+// Only a closed YAML mapping at the very start can mask Markdown syntax.
+export function frontMatter(text: string) {
+  const match = /^---[ \t]*\n([\s\S]*?)\n(?:---|\.\.\.)[ \t]*(?=\n|$)/.exec(
+    text,
+  );
+  return match && /^[^#\s:][^:\n]*:(?:[ \t]|$)/m.test(match[1]) ? match[0] : "";
+}
+
 export const markdown = parser.configure([
   GFM,
   {
@@ -38,8 +46,9 @@ export const markdown = parser.configure([
 export function outline(tree: Tree, doc: Text) {
   const items: Heading[] = [];
   tree.iterate({
-    enter({ name, from, to }) {
+    enter({ node, name, from, to }) {
       if (!/^(ATX|Setext)Heading/.test(name)) return;
+      if (node.parent?.name !== "Document") return;
       const text = doc
         .sliceString(from, to)
         .replace(/^#{1,6}\s*|\s+#+\s*$|\n[=-]+\s*$/g, "")

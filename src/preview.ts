@@ -11,8 +11,8 @@ import {
   type Range,
   type Transaction,
 } from "@codemirror/state";
-import { markdown, outline, writingKeys } from "./markdown";
-import { CopyCode, highlight } from "./code";
+import { frontMatter, markdown, outline, writingKeys } from "./markdown";
+import { CopyCode, highlight, codeRanges } from "./code";
 import type { Tree } from "@lezer/common";
 import { mount } from "pele-elk-enhance";
 import { invoke } from "@tauri-apps/api/core";
@@ -50,6 +50,7 @@ class Content extends WidgetType {
       e.preventDefault();
       enter(view, view.posAtDOM(el));
     });
+    if (this.kind === "alert-title") el.textContent = this.value;
     if (this.kind === "math" || this.kind === "display")
       katex.render(this.value, el, {
         displayMode: this.kind === "display",
@@ -126,28 +127,46 @@ class Diagram extends WidgetType {
   source = "";
   pos = 0;
   error = false;
-  zoom = 1;
+
   constructor() {
     super();
-    this.el.className = "preview diagram";
+    this.el.className = "preview diagram fit";
     this.message.className = "diagnostic";
     this.el.append(this.canvas, this.message);
     this.el.addEventListener("mousedown", (e) => {
-      if ((e.target as Element).closest("button")) return;
+      if (
+        e.target !== this.el &&
+        !(e.target as Element).closest("svg, .diagnostic")
+      )
+        return;
       e.preventDefault();
       if (this.view) enter(this.view, this.view.state.doc.lineAt(this.pos).to);
     });
     const tools = document.createElement("aside");
+    const fit = document.createElement("button");
+    fit.title = "切换原始尺寸与适应宽度";
+    fit.textContent = "原寸";
+    const size = (zoom?: number) => {
+      this.el.classList.toggle("fit", zoom === undefined);
+      fit.textContent = zoom === undefined ? "原寸" : "全图";
+      this.chart?.setZoom(zoom ?? 1);
+      this.view?.requestMeasure();
+    };
+    fit.onclick = () => size(this.el.classList.contains("fit") ? 1 : undefined);
+    tools.append(fit);
     for (const [name, factor] of [
       ["−", 0.8],
       ["+", 1.25],
     ] as const) {
       const button = document.createElement("button");
       button.textContent = name;
+      button.title = factor > 1 ? "放大" : "缩小";
       button.onclick = () => {
-        this.zoom = Math.min(4, Math.max(0.25, this.zoom * factor));
-        this.chart?.setZoom(this.zoom);
-        this.view?.requestMeasure();
+        const svg = this.canvas.querySelector("svg");
+        if (!svg) return;
+        const current =
+          svg.getBoundingClientRect().width / svg.viewBox.baseVal.width;
+        size(Math.min(4, Math.max(Math.min(current, 0.1), current * factor)));
       };
       tools.append(button);
     }
@@ -183,11 +202,19 @@ class Diagram extends WidgetType {
 export function preview() {
   const diagrams = new Map<number, Diagram>();
   let tokens = new Map<string, ReturnType<typeof highlight>>();
+  let header = "";
   let tree: Tree,
     plain = false;
   function draw(state: EditorState, tr?: Transaction) {
     const doc = state.doc;
-    if (!tr || tr.docChanged) tree = markdown.parse(doc.toString());
+    if (!tr || tr.docChanged) {
+      const input = doc.toString();
+      header = frontMatter(input);
+      // Keep document offsets, but prevent metadata from producing headings or links.
+      tree = markdown.parse(
+        header.replace(/[^\n]/g, " ") + input.slice(header.length),
+      );
+    }
     const dec: Range<Decoration>[] = [];
     const nextTokens = new Map<string, ReturnType<typeof highlight>>();
     const previous = new Map<number, Diagram>();
@@ -220,13 +247,35 @@ export function preview() {
     const line = (pos: number, cls: string) =>
       dec.push(Decoration.line({ class: cls }).range(doc.lineAt(pos).from));
     const text = (a: number, b: number) => doc.sliceString(a, b);
+    const highlighted = (value: string, language: string) => {
+      const key = language + "\n" + value;
+      const spans = tokens.get(key) ?? highlight(value, language);
+      nextTokens.set(key, spans);
+      return spans;
+    };
+    if (header && !plain) {
+      const last = doc.lineAt(header.length).number;
+      const editing = selected(0, header.length);
+      for (let n = 1; n <= last; n++) {
+        const row = doc.line(n);
+        const boundary = n === 1 || n === last;
+        line(row.from, "metadata" + (boundary && !editing ? " delimiter" : ""));
+        if (boundary && !editing) hide(row.from, row.to);
+      }
+      for (const span of highlighted(header, "yaml")) dec.push(span);
+    }
+    const alerts = new Map<number, string>();
+    const quoteMark = (from: number, to: number) => {
+      if (!selected(from, to))
+        hide(from, to + Number(text(to, to + 1) === " "));
+    };
     tree.iterate({
       enter({ node, from, to, name }) {
         const active = selected(from, to);
         if (name === "FencedCode") {
-          const info = node.getChild("CodeInfo"),
-            body = node.getChild("CodeText");
-          const value = body ? text(body.from, body.to) : "";
+          const info = node.getChild("CodeInfo");
+          const parts = node.getChildren("CodeText");
+          const value = parts.map((part) => text(part.from, part.to)).join("");
           const type = info
             ? text(info.from, info.to).trim().split(/\s+/)[0].toLowerCase()
             : "";
@@ -252,15 +301,11 @@ export function preview() {
                 );
             }
           } else {
-            const key = type + "\n" + value;
-            const spans = tokens.get(key) ?? highlight(value, type);
-            nextTokens.set(key, spans);
-            if (body)
-              for (const span of spans)
-                dec.push(
-                  span.value.range(body.from + span.from, body.from + span.to),
-                );
+            const spans = highlighted(value, type);
+            for (const range of codeRanges(parts, spans)) dec.push(range);
             if (!plain) {
+              for (const q of node.getChildren("QuoteMark"))
+                quoteMark(q.from, q.to);
               const start = doc.lineAt(from),
                 end = doc.lineAt(to);
               for (let i = start.number; i <= end.number; i++) {
@@ -286,16 +331,42 @@ export function preview() {
             }
             return false;
           }
-          if (active && !plain)
+          if (active && !plain) {
+            for (const q of node.getChildren("QuoteMark"))
+              quoteMark(q.from, q.to);
             for (
               let i = doc.lineAt(from).number;
               i <= doc.lineAt(to).number;
               i++
             )
               line(doc.line(i).from, "editing");
+          }
           return false;
         }
         if (plain) return;
+        if (name === "Blockquote") {
+          const first = doc.lineAt(from),
+            last = doc.lineAt(to);
+          const alert = /^>\s*\[!([\w-]+)\]/.exec(text(from, first.to));
+          let cls = "quote";
+          if (alert) {
+            const type = alert[1].toLowerCase();
+            alerts.set(from + alert[0].indexOf("["), type);
+            cls += " alert alert-" + type;
+          }
+          for (let i = first.number; i <= last.number; i++)
+            line(
+              doc.line(i).from,
+              cls +
+                (i === first.number ? " quote-start" : "") +
+                (i === last.number ? " quote-end" : ""),
+            );
+        }
+        if (name === "HorizontalRule" && !active) {
+          line(from, "rule");
+          hide(from, to);
+          return false;
+        }
         if (name === "Table" && !active) {
           replace(from, to, "table", text(from, to), true);
           return false;
@@ -315,6 +386,16 @@ export function preview() {
               text(url.from, url.to),
             );
           return false;
+        }
+        if (name.startsWith("SetextHeading")) {
+          const underline = node.getChild("HeaderMark")!;
+          for (
+            let i = doc.lineAt(from).number;
+            i < doc.lineAt(underline.from).number;
+            i++
+          )
+            line(doc.line(i).from, "heading h" + name.at(-1));
+          if (!active) hide(underline.from, underline.to);
         }
         if (name.startsWith("ATXHeading")) {
           line(from, "heading h" + name.at(-1));
@@ -336,6 +417,17 @@ export function preview() {
           if (name === "InlineCode") return false;
         }
         if (name === "Link") {
+          const type = alerts.get(from);
+          if (type) {
+            if (!active)
+              replace(
+                from,
+                to,
+                "alert-title",
+                type[0].toUpperCase() + type.slice(1),
+              );
+            return false;
+          }
           mark(from, to, "link");
           if (!active) {
             hide(from, from + 1);
@@ -344,18 +436,15 @@ export function preview() {
           }
           return false;
         }
-        if (name === "QuoteMark") {
-          line(from, "quote");
-          if (!selected(from, doc.lineAt(from).to)) hide(from, to);
-        }
+        if (name === "QuoteMark") quoteMark(from, to);
         if (
           name === "ListMark" &&
           /[-*+]/.test(text(from, to)) &&
           text(to, to + 1) === " "
         ) {
           const row = doc.lineAt(from);
-          const indent = from - row.from;
-          if (!text(row.from, from).trim()) {
+          const indent = text(row.from, from).replace(/^(?: *> ?)*/, "").length;
+          if (/^(?: *> ?)* *$/.test(text(row.from, from))) {
             const depth = Math.floor(indent / 2);
             dec.push(
               Decoration.line({
@@ -363,7 +452,7 @@ export function preview() {
                 attributes: { style: "--indent:" + depth },
               }).range(row.from),
             );
-            if (indent) hide(row.from, from);
+            if (indent) hide(from - indent, from);
             mark(from, to, "bullet");
           }
         }

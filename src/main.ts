@@ -18,6 +18,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { ask } from "@tauri-apps/plugin-dialog";
 import { navigation } from "./navigation";
+import { frontMatter } from "./markdown";
 import { Source } from "./document";
 import { preview, toggle } from "./preview";
 import "katex/dist/katex.min.css";
@@ -67,10 +68,15 @@ function load(note: Note = { path: "", text: "" }) {
   plain = false;
   get("mode").setAttribute("aria-pressed", "false");
   rendering = preview();
+  const header = frontMatter(source.initial);
+  const anchor = header
+    ? Math.min(header.length + 1, source.initial.length)
+    : 0;
   view = new EditorView({
     parent: document.querySelector("main")!,
     state: EditorState.create({
       doc: source.initial,
+      selection: { anchor },
       extensions: [
         history(),
         search({ top: true }),
@@ -104,6 +110,7 @@ function load(note: Note = { path: "", text: "" }) {
             nav.update(
               rendering.headings(update.state.doc),
               update.state.selection.main.head,
+              update.changes,
             );
           } else if (update.selectionSet)
             nav.highlight(update.state.selection.main.head);
@@ -113,7 +120,7 @@ function load(note: Note = { path: "", text: "" }) {
     }),
   });
   nav.current(file);
-  nav.update(rendering.headings(view.state.doc), 0);
+  nav.update(rendering.headings(view.state.doc), anchor);
   view.focus();
   status();
 }
