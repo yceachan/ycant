@@ -106,6 +106,30 @@ pub async fn open_entry(current: State<'_, Current>, path: PathBuf) -> Result<No
     Ok(note)
 }
 
+#[tauri::command]
+pub fn open_web(address: String) -> Result<(), String> {
+    let url = tauri::Url::parse(&address).map_err(|e| e.to_string())?;
+    if !matches!(url.scheme(), "https" | "http") {
+        return Err("仅支持网页链接".into());
+    }
+    open::that_detached(url.as_str()).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn link_path(current: State<Current>, name: String) -> Result<PathBuf, String> {
+    let ws = current.0.lock().unwrap();
+    let dir = ws
+        .file
+        .as_deref()
+        .and_then(Path::parent)
+        .ok_or("请先保存当前文档")?;
+    let path = within(ws.root.as_deref().unwrap_or(dir), &dir.join(name))?;
+    if !document(&path) || !path.is_file() {
+        return Err("请选择 Markdown 或文本文件".into());
+    }
+    Ok(path)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

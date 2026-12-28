@@ -734,3 +734,9 @@ footer {
     gap: 4px;
   }
 }
+.task input {accent-color:var(--accent);cursor:pointer}
+.footnote,.backref {display:inline-flex;vertical-align:super;font-size:.8em;min-height:0;padding:0 4px;color:var(--accent);background:var(--soft)}
+.footnote:hover::after {content:attr(title);position:absolute;z-index:4;margin-top:3em;max-width:24rem;padding:.5em;background:var(--ink);color:var(--paper);border-radius:4px}
+.contents {border-left:2px solid var(--line);margin:1em 0}
+.toc-link {color:var(--accent);text-align:left}
+.cm-tooltip-autocomplete {font:14px var(--mono)}

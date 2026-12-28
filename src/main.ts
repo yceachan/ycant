@@ -30,15 +30,16 @@ let file = "",
   rendering: ReturnType<typeof preview>,
   plain = false,
   busy = false;
+function jump(pos: number) {
+  view.dispatch({
+    selection: { anchor: pos },
+    effects: EditorView.scrollIntoView(pos, { y: "start", yMargin: 24 }),
+  });
+  view.focus();
+}
 const nav = navigation(
   (path) => void run("entry", path),
-  (pos) => {
-    view.dispatch({
-      selection: { anchor: pos },
-      effects: EditorView.scrollIntoView(pos, { y: "start", yMargin: 24 }),
-    });
-    view.focus();
-  },
+  jump,
   (e) => status(e, true),
 );
 const pending = new Set<{ pos: number }>();
@@ -157,7 +158,7 @@ function load(note: Note = { path: "", text: "" }) {
   source = new Source(saved);
   plain = false;
   get("mode").setAttribute("aria-pressed", "false");
-  rendering = preview();
+  rendering = preview(follow);
   const header = frontMatter(source.initial);
   const anchor = header
     ? Math.min(header.length + 1, source.initial.length)
@@ -171,6 +172,7 @@ function load(note: Note = { path: "", text: "" }) {
         history(),
         closeBrackets(),
         search({ top: true }),
+        rendering.author,
         rendering.codeSelection,
         placeholder("开始写作…"),
         EditorView.lineWrapping,
@@ -230,6 +232,35 @@ function load(note: Note = { path: "", text: "" }) {
   nav.update(rendering.headings(view.state.doc), anchor);
   view.focus();
   status();
+}
+function jumpToHeading(fragment: string) {
+  const slug = (value: string) =>
+    value
+      .trim()
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}\s_-]/gu, "")
+      .replace(/\s+/g, "-");
+  const heading = rendering
+    .headings(view.state.doc)
+    .find((h) => h.text === fragment || slug(h.text) === slug(fragment));
+  if (!heading) return status("找不到标题 · " + fragment, true);
+  jump(heading.pos);
+}
+async function follow(address: string) {
+  try {
+    if (/^https?:\/\//i.test(address))
+      return await invoke("open_web", { address });
+    const [relative, fragment] = address.split("#", 2);
+    const title = decodeURIComponent(fragment ?? "");
+    if (!relative) return jumpToHeading(title);
+    const path = await invoke<string>("link_path", {
+      name: decodeURIComponent(relative),
+    });
+    if (file !== path) await run("entry", path);
+    if (file === path && title) jumpToHeading(title);
+  } catch (e) {
+    status(String(e), true);
+  }
 }
 function mode() {
   plain = !plain;

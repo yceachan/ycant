@@ -120,12 +120,39 @@ export function writingKeys(tree: () => Tree, plain: () => boolean) {
         });
         return true;
       }
-      const m = /^( *)([-+*]) (.*)$/.exec(line.text);
-      if (!m || mark.name !== "ListMark" || pos < line.from + m[1].length + 2)
+      const m = /^( *)([-+*]|\d+[.)]) (\[[ xX]\] )?(.*)$/.exec(line.text);
+      if (
+        !m ||
+        mark.name !== "ListMark" ||
+        pos < line.from + m[1].length + m[2].length + 1
+      )
         return false;
-      const prefix = m[1] + m[2] + " ";
-      if (action === "Enter" && m[3].trim()) {
-        view.dispatch(view.state.replaceSelection("\n" + prefix), {
+      const prefix = m[1] + m[2] + " " + (m[3] ?? "");
+      if (action === "Enter" && m[4].trim()) {
+        let number = Number.parseInt(m[2], 10);
+        const marker = Number.isNaN(number)
+          ? m[2]
+          : String(++number) + m[2].at(-1);
+        const insert = "\n" + m[1] + marker + " " + (m[3] ? "[ ] " : "");
+        const changes = [{ from: pos, to: pos, insert }];
+        if (!Number.isNaN(number)) {
+          for (
+            let next = mark.parent!.nextSibling;
+            next;
+            next = next.nextSibling
+          ) {
+            const at = next.getChild("ListMark");
+            if (at)
+              changes.push({
+                from: at.from,
+                to: at.to - 1,
+                insert: String(++number),
+              });
+          }
+        }
+        view.dispatch({
+          changes,
+          selection: { anchor: pos + insert.length },
           scrollIntoView: true,
           userEvent: "input",
         });

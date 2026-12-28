@@ -255,6 +255,8 @@ fn main() {
             local_image,
             workspace::folder,
             workspace::open_entry,
+            workspace::link_path,
+            workspace::open_web,
             picgo::upload_image,
             picgo::upload_local_image
         ])

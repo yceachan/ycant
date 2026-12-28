@@ -33,6 +33,6 @@
     "build": "tsc --noEmit && vite build",
     "dev": "vite",
     "tauri": "tauri",
-    "test": "npm run build && node tests/editor.mjs"
+    "test": "npm run build && node tests/editor.mjs && node tests/daily.mjs"
   }
 }

@@ -14,6 +14,7 @@ import {
   type Range,
   type Transaction,
 } from "@codemirror/state";
+import { author } from "./author";
 import { frontMatter, markdown, outline, writingKeys } from "./markdown";
 import { CopyCode, highlight, codeRanges, codeSelection } from "./code";
 import { destinations, localImage, type Destination } from "./links";
@@ -29,6 +30,42 @@ const refresh = StateEffect.define<null>();
 function enter(view: EditorView, pos: number) {
   view.dispatch({ selection: { anchor: pos }, scrollIntoView: true });
   view.focus();
+}
+class Jump extends WidgetType {
+  constructor(
+    readonly label: string,
+    readonly target: number,
+    readonly hint: string,
+    readonly kind: string,
+  ) {
+    super();
+  }
+  toDOM(view: EditorView) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = this.kind;
+    button.title = this.hint;
+    button.textContent = this.label;
+    button.onclick = () => enter(view, this.target);
+    return button;
+  }
+}
+class Contents extends WidgetType {
+  constructor(readonly items: ReturnType<typeof outline>) {
+    super();
+  }
+  toDOM(view: EditorView) {
+    const box = document.createElement("div");
+    box.className = "contents";
+    for (const h of this.items) {
+      const button = new Jump(h.text, h.pos, "跳转到标题", "toc-link").toDOM(
+        view,
+      );
+      button.style.paddingLeft = h.level + "em";
+      box.append(button);
+    }
+    return box;
+  }
 }
 class Content extends WidgetType {
   ignoreEvent(event: Event) {
@@ -53,12 +90,27 @@ class Content extends WidgetType {
   toDOM(view: EditorView) {
     const el = document.createElement(this.block ? "div" : "span");
     el.className = "preview " + this.kind;
-    if (this.kind !== "image")
+    if (this.kind !== "image" && this.kind !== "task")
       el.addEventListener("mousedown", (e) => {
         e.preventDefault();
         const size = this.kind === "math" ? 1 : this.kind === "display" ? 2 : 0;
         enter(view, view.posAtDOM(el) + size);
       });
+    if (this.kind === "task") {
+      const box = document.createElement("input");
+      box.type = "checkbox";
+      box.checked = this.value.toLowerCase() === "[x]";
+      box.setAttribute("aria-label", "切换任务完成状态");
+      box.onclick = () => {
+        const pos = view.posAtDOM(el) + 1;
+        view.dispatch({
+          changes: { from: pos, to: pos + 1, insert: box.checked ? "x" : " " },
+          userEvent: "input.task",
+        });
+        view.focus();
+      };
+      el.append(box);
+    }
     if (this.kind === "alert-title") el.textContent = this.value;
     if (this.kind === "math" || this.kind === "display")
       renderMath(el, this.value, this.kind === "display");
@@ -208,7 +260,7 @@ class Diagram extends WidgetType {
   }
 }
 
-export function preview() {
+export function preview(follow: (address: string) => void) {
   let links: Map<number, Destination>;
   // Several references can share one definition. Remember which one was clicked.
   let editingReference: number | undefined;
@@ -297,6 +349,32 @@ export function preview() {
         if (boundary && !editing) hide(row.from, row.to);
       }
       for (const span of highlighted(header, "yaml")) dec.push(span);
+    }
+    const notes = new Map<string, { pos: number; text: string }>();
+    const refs = new Map<string, number>();
+    if (!plain)
+      tree.iterate({
+        enter({ name, from, to }) {
+          if (name === "FencedCode" || name === "CodeBlock") return false;
+          if (name === "Link") {
+            const key = /^\[\^([^\]]+)\]$/.exec(text(from, to))?.[1];
+            if (key && !refs.has(key)) refs.set(key, from);
+          }
+          if (name === "LinkReference" || name === "Paragraph") {
+            const def = /^\[\^([^\]]+)\]:\s*(.+)/.exec(doc.lineAt(from).text);
+            if (def) notes.set(def[1], { pos: from, text: def[2] });
+          }
+        },
+      });
+    for (const [key, note] of notes) {
+      const start = refs.get(key);
+      if (start !== undefined)
+        dec.push(
+          Decoration.widget({
+            widget: new Jump("↩", start, "返回脚注引用", "backref"),
+            side: 1,
+          }).range(doc.lineAt(note.pos).to),
+        );
     }
     const alerts = new Map<number, string>();
     const quoteMark = (from: number, to: number, inCode = false) => {
@@ -400,6 +478,10 @@ export function preview() {
               indent,
             );
         }
+        if (name === "TaskMarker") {
+          replace(from, to, "task", text(from, to));
+          return false;
+        }
         if (name === "HorizontalRule" && !active) {
           line(from, "rule");
           hide(from, to);
@@ -459,7 +541,31 @@ export function preview() {
           }
           if (name === "InlineCode") return false;
         }
+        if (
+          name === "Paragraph" &&
+          !active &&
+          /^\[toc\]$/i.test(text(from, to))
+        ) {
+          dec.push(
+            Decoration.replace({
+              widget: new Contents(outline(tree, doc)),
+              block: true,
+            }).range(from, to),
+          );
+          return false;
+        }
         if (name === "Link" || name === "Autolink") {
+          const foot = /^\[\^([^\]]+)\]$/.exec(text(from, to));
+          if (foot) {
+            const note = notes.get(foot[1]);
+            if (note && !active && note.pos !== from)
+              dec.push(
+                Decoration.replace({
+                  widget: new Jump(foot[1], note.pos, note.text, "footnote"),
+                }).range(from, to),
+              );
+            return false;
+          }
           const type = alerts.get(from);
           if (type) {
             if (!active)
@@ -586,6 +692,10 @@ export function preview() {
   });
   return {
     field,
+    author: author(
+      () => tree,
+      () => plain,
+    ),
     codeSelection: codeSelection(
       () => tree,
       () => plain,
@@ -602,6 +712,11 @@ export function preview() {
           el.dataset.start ? Number(el.dataset.start) : view.posAtDOM(el),
         );
         if (!link) return false;
+        if ((event.ctrlKey || event.metaKey) && !link.image) {
+          event.preventDefault();
+          follow(view.state.sliceDoc(link.url.from, link.url.to));
+          return true;
+        }
         editingReference = link.from;
         event.preventDefault();
         view.dispatch({
