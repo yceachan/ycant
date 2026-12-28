@@ -1,4 +1,4 @@
-import { preview } from "vite";
+import { createServer, preview } from "vite";
 import { chromium } from "playwright";
 import assert from "node:assert/strict";
 const server = await preview({ preview: { host: "127.0.0.1", port: 4173 } });
@@ -82,7 +82,16 @@ try {
       },
     };
   }, original);
-  await page.goto(server.resolvedUrls.local[0]);
+  // The dev server must load the engine's CommonJS dependency and its worker.
+  const dev = await createServer({ server: { host: "127.0.0.1", port: 0 } });
+  try {
+    await dev.listen();
+    await page.goto(dev.resolvedUrls.local[0]);
+    await page.waitForSelector("[data-node=two]", { timeout: 15000 });
+    await page.goto(server.resolvedUrls.local[0]);
+  } finally {
+    await dev.close();
+  }
   const wait = (selector) => page.waitForSelector(selector);
   const key = (k) => page.keyboard.press(k);
   const click = (id) => page.locator("#" + id).click();
