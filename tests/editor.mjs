@@ -261,7 +261,8 @@ try {
   await page.keyboard.type("1");
   await key("ArrowRight");
   await page.keyboard.type("{2");
-  await wait(".math-tip .mfrac");
+  // CodeMirror mounts tooltips offscreen until its first layout pass.
+  await wait(".math-tip.cm-tooltip-below .mfrac");
   const tip = await page.locator(".math-tip").boundingBox();
   const formula = await page.locator(".math-source").boundingBox();
   assert.ok(tip.y > formula.y + formula.height);
