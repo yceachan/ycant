@@ -4698,6 +4698,7 @@ dependencies = [
 name = "ycant"
 version = "0.1.0"
 dependencies = [
+ "gtk",
  "notify",
  "open",
  "reqwest",
@@ -4709,6 +4710,7 @@ dependencies = [
  "tauri-plugin-dialog",
  "tempfile",
  "tokio",
+ "webkit2gtk",
 ]
 
 [[package]]

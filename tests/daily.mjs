@@ -20,6 +20,9 @@ try {
       transformCallback: () => 1,
       invoke: async (cmd, a) => {
         switch (cmd) {
+          case "export_file":
+            (window.exports ??= {})[a.kind] = a.data;
+            return true;
           case "pick_image":
             window.picks = (window.picks ?? 0) + 1;
             return ["png", [1, 2, 3]];
@@ -351,6 +354,37 @@ try {
   await page.emulateMedia({ colorScheme: "light" });
   await wait("html[data-theme=light]");
   console.log("Reading modes, code folding and statistics passed");
+  await note(
+    "# 学术笔记\n\n[TOC]\n\n$\\alpha + 1$\n\n```mermaid\nflowchart LR\nA --> B\n```\n\n<script>throw Error('unsafe')</script>\n\n" +
+      "正文\n\n".repeat(120) +
+      "尾页",
+  );
+  await wait(".diagram svg");
+  for (const kind of ["svg", "png"]) {
+    await click(".diagram button:has-text('" + kind.toUpperCase() + "')");
+    await page.waitForFunction((k) => window.exports?.[k], kind);
+  }
+  const data = async (k) =>
+    Buffer.from(await page.evaluate((k) => window.exports[k], k));
+  assert.match((await data("svg")).toString(), /<svg/);
+  const png = await data("png");
+  assert.equal(png.toString("ascii", 1, 4), "PNG");
+  assert.ok(png.readUInt32BE(16) > 50);
+  await tool("html");
+  await wait("#status:has-text('已导出 HTML')");
+  const html = (await data("html")).toString();
+  for (const text of ["学术笔记", "<math", "data:image/svg+xml", "尾页"])
+    assert.ok(html.includes(text), text);
+  assert.doesNotMatch(html, /<script/);
+  await page.evaluate(
+    () =>
+      (window.print = () =>
+        (window.printText =
+          document.querySelector("article.output").textContent)),
+  );
+  await tool("print");
+  await page.waitForFunction(() => window.printText?.includes("尾页"));
+  console.log("HTML, Mermaid SVG/PNG and full-document print passed");
   assert.deepEqual(errors, []);
 } finally {
   await browser.close();

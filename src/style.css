@@ -1061,3 +1061,13 @@ footer button {
   border-color: var(--line);
   margin-left: 0.8em;
 }
+
+@media screen {
+  body > article.output {
+    display: none;
+  }
+}
+.diagram aside button {
+  font-size: 12px;
+  padding: 2px 6px;
+}

@@ -723,6 +723,14 @@ async function run(action: string, path?: string) {
   try {
     if (leaving) remember(file, position());
     if (leaving && !keep && !(await discard())) return;
+    if (["html", "pdf", "print"].includes(action)) {
+      const text = view.state.doc.toString();
+      status("正在准备输出…");
+      const { output } = await import("./output");
+      const written = await output(action, text, file);
+      status(written ? "已导出 " + action.toUpperCase() : "");
+      return;
+    }
     if (action === "tab" || action === "add-entry") {
       const old = snapshot();
       const next =
@@ -845,7 +853,7 @@ document.addEventListener(
         n: "new",
         "/": "mode",
         f: e.shiftKey ? "full-search" : "find",
-        p: "quick",
+        p: e.shiftKey ? "print" : "quick",
         t: "tab",
         w: "close-tab",
       } as Record<string, string | undefined>

@@ -241,6 +241,24 @@ class Diagram extends WidgetType {
       };
       tools.append(button);
     }
+    for (const kind of ["svg", "png"] as const) {
+      const button = document.createElement("button");
+      button.textContent = kind.toUpperCase();
+      button.title = "导出 " + button.textContent;
+      button.onclick = async () => {
+        button.disabled = true;
+        try {
+          const { saveDiagram } = await import("./output");
+          await saveDiagram(this.source, kind);
+          this.message.textContent = "";
+        } catch (e) {
+          this.message.textContent = String(e);
+        } finally {
+          button.disabled = false;
+        }
+      };
+      tools.append(button);
+    }
     this.el.append(tools);
   }
   update(source: string) {

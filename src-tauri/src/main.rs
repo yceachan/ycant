@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod library;
+mod output;
 mod picgo;
 mod workspace;
 use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
@@ -255,6 +256,9 @@ fn main() {
         .manage(Current::default())
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
+            output::export_file,
+            #[cfg(target_os = "linux")]
+            output::export_pdf,
             open_note,
             watch_note,
             read_current,
