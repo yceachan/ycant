@@ -766,3 +766,8 @@ dialog button{color:var(--accent)}
 .results{overflow:auto;max-height:55vh;margin-top:10px}
 #tree .actions button{font-size:12px;min-width:0}
 @media(max-width:520px){header nav{gap:0}header nav button{padding-inline:4px}header i{display:none}#name{flex:1}}
+.diff {white-space:pre-wrap;overflow-wrap:anywhere;max-height:55vh;overflow:auto}
+.diff ins,.diff del{display:block;text-decoration:none;padding:3px}
+.diff ins {background:#33994428}
+.diff del {background:#d1444430}
+.recovery-item{display:flex;justify-content:space-between;overflow-wrap:anywhere}

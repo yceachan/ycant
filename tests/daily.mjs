@@ -31,7 +31,7 @@ try {
             window.disk = a.text;
             return "/notes/a.md";
           case "plugin:dialog|message":
-            return "放弃修改";
+            return window.choice ?? "放弃修改";
           case "link_path":
             return "/notes/" + a.name;
           case "open_entry":
@@ -183,6 +183,51 @@ try {
   await wait(".results button");
   await key("Escape");
   console.log("Search and draft tab switching passed");
+  await key("Control+w");
+  await page.waitForSelector("#tabs", { state: "hidden" });
+  await note("版本一");
+  const tool = async (action) => {
+    await click("#more");
+    await click('[data-command="' + action + '"]');
+  };
+  await tool("autosave");
+  await key("Control+End");
+  await type("版本二");
+  await page.waitForFunction(() => window.disk === "版本一版本二");
+  await tool("history");
+  await click("dialog button:has-text('字符')");
+  await wait(".diff");
+  await click("button:has-text('恢复到编辑区')");
+  await wait(".cm-line:has-text('版本一')");
+  await tool("autosave");
+  await page.evaluate(() => {
+    window.disk = "冲突";
+    window.changed(null);
+  });
+  await click("#compare");
+  await wait(".diff ins");
+  await key("Escape");
+  await click("#restore");
+  await wait(".cm-line:has-text('冲突')");
+  await key("Control+n");
+  await type("崩溃副本");
+  await page.waitForFunction(async () => {
+    const { entries, createStore } =
+      await import("/node_modules/idb-keyval/dist/index.js");
+    return (await entries(createStore("ycant-drafts", "documents"))).some(
+      ([, item]) => item.text === "崩溃副本",
+    );
+  });
+  await page.reload();
+  await click(".recovery-item button:has-text('崩溃副本')");
+  await click("button:has-text('作为新草稿打开')");
+  await wait(".cm-line:has-text('崩溃副本')");
+  await page.evaluate(() => (window.choice = "保存"));
+  await key("Control+n");
+  assert.equal(await page.evaluate(() => window.disk), "崩溃副本");
+  console.log(
+    "Auto save, versions, diff, recovery and save-before-leaving passed",
+  );
   assert.deepEqual(errors, []);
 } finally {
   await browser.close();

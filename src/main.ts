@@ -12,7 +12,15 @@ import {
 import { openSearchPanel, search, searchKeymap } from "@codemirror/search";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Channel, invoke, isTauri } from "@tauri-apps/api/core";
-import { ask } from "@tauri-apps/plugin-dialog";
+import {
+  archive,
+  compare,
+  checkpoint,
+  forget,
+  recover,
+  versions,
+} from "./recovery";
+import { message } from "@tauri-apps/plugin-dialog";
 import { tabs, place, remember, type Snapshot } from "./tabs";
 import { navigation } from "./navigation";
 import { frontMatter } from "./markdown";
@@ -94,6 +102,53 @@ const dirty = () => source.text !== saved;
 let conflict: string | null | undefined;
 const needsSave = () => dirty() || conflict !== undefined;
 let timer: number;
+let saveTimer = 0;
+let autosave = localStorage.getItem("autosave") === "on";
+function setAuto() {
+  get("autosave").textContent = "自动保存 · " + (autosave ? "开启" : "关闭");
+}
+setAuto();
+function storageError(e: unknown) {
+  status("本地恢复存储失败 · " + String(e), true);
+}
+function changed() {
+  clearTimeout(saveTimer);
+  if (!needsSave()) {
+    void forget(noteId).catch(storageError);
+    return;
+  }
+  void checkpoint(snapshot()).catch(storageError);
+  if (autosave && file && conflict === undefined) {
+    const target = source;
+    const save = () => {
+      if (target !== source || !dirty() || conflict !== undefined || !autosave)
+        return;
+      if (view.composing || busy) {
+        saveTimer = window.setTimeout(save, 500);
+        return;
+      }
+      void run("save");
+    };
+    saveTimer = window.setTimeout(save, 1600);
+  }
+}
+function showRecovery(manual = false) {
+  return recover(
+    (id) => id === noteId || documents.has(id),
+    async (note) => {
+      if (busy) return;
+      await run("tab");
+      if (file || source.text) return;
+      view.dispatch({
+        changes: { from: 0, insert: note.text },
+        userEvent: "input.recover",
+      });
+      await checkpoint(snapshot());
+      await forget(note.id);
+    },
+    manual,
+  ).catch(storageError);
+}
 
 function setConflict(disk?: string | null) {
   conflict = disk;
@@ -104,12 +159,14 @@ function setConflict(disk?: string | null) {
 function reconcile(disk: string | null, restore = false) {
   if (disk === null) {
     setConflict(null);
+    changed();
     status();
     return;
   }
   if (!restore && disk === saved) {
     if (conflict !== undefined) {
       setConflict();
+      changed();
       status();
     }
     return;
@@ -119,6 +176,7 @@ function reconcile(disk: string | null, restore = false) {
     status();
     return;
   }
+  if (file && saved !== disk) void archive(file, saved).catch(storageError);
   setConflict();
   saved = disk;
   source = new Source(disk);
@@ -140,6 +198,7 @@ function reconcile(disk: string | null, restore = false) {
       annotations: Transaction.addToHistory.of(false),
       effects: view.scrollSnapshot(),
     });
+  changed();
   status("已同步磁盘版本");
 }
 
@@ -266,6 +325,8 @@ function load(note: Note = { path: "", text: "" }, state?: Snapshot) {
               (!dirty() || source.text === conflict)
             )
               queueRefresh();
+            if (!update.transactions.some((t) => t.isUserEvent("reload")))
+              changed();
             for (const anchor of pending)
               anchor.pos = update.changes.mapPos(anchor.pos, 1);
             nav.update(
@@ -290,6 +351,7 @@ function load(note: Note = { path: "", text: "" }, state?: Snapshot) {
   if (state?.plain) mode();
   view.focus();
   if (previous) view.scrollDOM.scrollTop = previous.scroll;
+  if (state && needsSave()) changed();
   status();
 }
 function jumpToHeading(fragment: string) {
@@ -329,7 +391,7 @@ function mode() {
 }
 async function discard() {
   // A new/open shortcut can arrive before the watcher reports deletion.
-  let warning = "文档有未保存的修改。放弃这些修改？";
+  let warning = "文档有未保存的修改。";
   if (file && !needsSave()) {
     try {
       if ((await invoke<string | null>("read_current")) === null)
@@ -339,15 +401,21 @@ async function discard() {
       warning = String(e) + "。仍要放弃编辑器中的内容？";
     }
   } else if (!needsSave()) return true;
-  return ask(
-    conflict === null ? "原文件已删除。放弃编辑器中的内容？" : warning,
+  const choice = await message(
+    conflict === null
+      ? "原文件已删除。是否重新创建后离开？"
+      : "是否保存后离开？ " + warning,
     {
       title: "ycant",
       kind: "warning",
-      okLabel: "放弃修改",
-      cancelLabel: "继续编辑",
+      buttons: { yes: "保存", no: "放弃修改", cancel: "继续编辑" },
     },
   );
+  if (choice === "保存") {
+    await saveNote(typeof conflict === "string" ? "as" : "save");
+    return !needsSave();
+  }
+  return choice === "放弃修改";
 }
 function imageURL(address: string) {
   return new URL(address).href
@@ -457,6 +525,44 @@ async function uploadAll() {
     get("upload-all").removeAttribute("disabled");
   }
 }
+async function saveNote(action: string) {
+  if (action === "save" && typeof conflict === "string") {
+    return status("文件有冲突，请选择恢复或保存", true);
+  }
+  if (action === "as" || action === "save" || action === "overwrite") {
+    const text = source.text;
+    const result = await invoke<string | { disk: string | null } | null>(
+      "save_note",
+      {
+        text,
+        expected:
+          action === "overwrite" || conflict === null ? conflict : saved,
+        saveAs: action === "as",
+      },
+    );
+    if (typeof result === "string") {
+      const moved = file !== result;
+      if (!moved && saved !== text)
+        void archive(
+          file,
+          typeof conflict === "string" ? conflict : saved,
+        ).catch(storageError);
+      file = result;
+      saved = text;
+      setConflict();
+      changed();
+      status();
+      if (moved) {
+        nav.current(file);
+        await watch();
+      }
+    } else if (result) {
+      reconcile(result.disk);
+      if (typeof conflict === "string")
+        status("磁盘版本已更新，请确认是否覆盖", true);
+    }
+  }
+}
 async function run(action: string, path?: string) {
   if (action === "upload" && !busy)
     return upload(view.state.selection.main.head);
@@ -470,6 +576,34 @@ async function run(action: string, path?: string) {
     return nav.search(action === "full-search");
   if (action === "select" && Number(path) === documents.active) return;
   if (action === "close-tab" && documents.count === 1) action = "new";
+  if (action === "autosave") {
+    autosave = !autosave;
+    localStorage.setItem("autosave", autosave ? "on" : "off");
+    setAuto();
+    changed();
+    return;
+  }
+  if (action === "history") {
+    const target = source;
+    return versions(file, source.text, (text) => {
+      if (target !== source)
+        return status("文档已更改，请重新打开历史版本", true);
+      view.dispatch({
+        changes: {
+          from: 0,
+          to: view.state.doc.length,
+          insert: new Source(text).initial,
+        },
+        userEvent: "input.restore",
+      });
+    }).catch(storageError);
+  }
+  if (action === "recover") return showRecovery(true);
+  if (action === "compare" && typeof conflict === "string") {
+    compare("磁盘版本与当前内容", conflict, source.text);
+    return;
+  }
+  const outgoing = noteId;
   busy = true;
   const leaving = [
     "entry",
@@ -542,36 +676,7 @@ async function run(action: string, path?: string) {
       const disk = await invoke<string | null>("read_current");
       reconcile(disk, local === source.text && !view.composing);
     }
-    if (action === "save" && typeof conflict === "string") {
-      return status("文件有冲突，请选择恢复或保存", true);
-    }
-    if (action === "as" || action === "save" || action === "overwrite") {
-      const text = source.text;
-      const result = await invoke<string | { disk: string | null } | null>(
-        "save_note",
-        {
-          text,
-          expected:
-            action === "overwrite" || conflict === null ? conflict : saved,
-          saveAs: action === "as",
-        },
-      );
-      if (typeof result === "string") {
-        const moved = file !== result;
-        file = result;
-        saved = text;
-        setConflict();
-        status();
-        if (moved) {
-          nav.current(file);
-          await watch();
-        }
-      } else if (result) {
-        reconcile(result.disk);
-        if (typeof conflict === "string")
-          status("磁盘版本已更新，请确认是否覆盖", true);
-      }
-    }
+    if (["save", "overwrite", "as"].includes(action)) await saveNote(action);
     if (action === "mode") mode();
     if (action === "undo") undo(view);
     if (action === "redo") redo(view);
@@ -579,6 +684,7 @@ async function run(action: string, path?: string) {
     if (action === "close") {
       if (documents.dirty() >= 0)
         return status("请先保存或关闭其他未保存的标签页", true);
+      await forget(noteId);
       rendering.destroy();
       await getCurrentWindow().destroy();
     }
@@ -586,6 +692,8 @@ async function run(action: string, path?: string) {
     status(String(e), true);
   } finally {
     busy = false;
+    if (leaving && !keep && noteId !== outgoing)
+      void forget(outgoing).catch(storageError);
     if (leaving && view.dom.inert) {
       view.dom.inert = false;
       view.focus();
@@ -602,6 +710,7 @@ get("tools").onclick = (e) => {
   const action = (e.target as HTMLElement).closest("button")?.dataset.command;
   if (action) {
     get("tools").hidePopover();
+    view.focus();
     void run(action);
   }
 };
@@ -637,4 +746,4 @@ if (isTauri()) {
     void run("close");
   });
 }
-void run("startup");
+void run("startup").then(() => showRecovery());

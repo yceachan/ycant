@@ -50,6 +50,7 @@ export function tabs(select: (index: number) => void, close: () => void) {
   }
   return {
     draw,
+    has: (id: string) => states.some((s) => s?.id === id),
     find: (path: string) =>
       states.findIndex((s, i) => i !== current && s?.path === path),
     get: (i: number) => states[i],

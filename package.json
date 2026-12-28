@@ -13,16 +13,21 @@
     "@lezer/markdown": "1.8.3",
     "@tauri-apps/api": "2.13.0",
     "@tauri-apps/plugin-dialog": "2.9.0",
+    "diff": "10.0.1",
     "dompurify": "3.5.2",
+    "idb-keyval": "6.3.0",
     "katex": "0.19.4",
     "lowlight": "3.3.0",
     "lucide": "1.96.0",
     "marked": "18.4.4",
-    "pele-elk-enhance": "https://github.com/yceachan/pele-elk-enhance/releases/download/v0.1.4/pele-elk-enhance-0.1.4.tgz"
+    "pele-elk-enhance": "https://github.com/yceachan/pele-elk-enhance/releases/download/v0.1.4/pele-elk-enhance-0.1.4.tgz",
+    "turndown": "7.2.5",
+    "turndown-plugin-gfm": "1.0.2"
   },
   "devDependencies": {
     "@tauri-apps/cli": "2.13.1",
     "@types/katex": "0.16.8",
+    "@types/turndown": "5.0.6",
     "playwright": "1.63.0",
     "prettier": "3.10.3",
     "typescript": "5.9.3",
