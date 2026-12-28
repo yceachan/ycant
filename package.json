@@ -18,7 +18,7 @@
     "lowlight": "3.3.0",
     "lucide": "1.96.0",
     "marked": "18.4.4",
-    "pele-elk-enhance": "file:vendor/pele-elk-enhance-0.1.3.tgz"
+    "pele-elk-enhance": "https://github.com/yceachan/pele-elk-enhance/releases/download/v0.1.4/pele-elk-enhance-0.1.4.tgz"
   },
   "devDependencies": {
     "@tauri-apps/cli": "2.13.1",
