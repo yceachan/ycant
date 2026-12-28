@@ -51,7 +51,7 @@ try {
           return args.saveAs ? "另存.md" : "测试.md";
         }
         if (command === "plugin:dialog|message" && args.title === "上传图片")
-          return window.allowUpload ? "上传" : "取消";
+          throw Error("unexpected upload confirmation");
         if (command === "plugin:dialog|message")
           return window.discard ? "放弃修改" : "继续编辑";
         if (command === "folder")
@@ -72,6 +72,11 @@ try {
               };
         if (command === "open_entry")
           return { path: args.path, text: "已打开" };
+        if (command === "upload_local_image") {
+          (window.uploads ??= []).push(args.name);
+          if (args.name === "lost.png") throw Error("图片不存在");
+          return "https://images.example/" + args.name;
+        }
         if (command === "upload_image") {
           if (args?.image) window.received = args;
           if (window.badUpload) throw Error("上传失败");
@@ -267,40 +272,184 @@ try {
     await page.evaluate(() => saved),
     "已打开![图片](https://images.example/a%28b%29.png)",
   );
+  await page.locator(".image img").click();
+  await page.keyboard.insertText("https://images.example/new.png");
+  await key("Enter");
+  await wait('.image img[src$="new.png"]');
+  await click("save");
+  assert.equal(
+    await page.evaluate(() => saved),
+    "已打开![图片](https://images.example/new.png)",
+  );
   await click("new");
   await page.evaluate(() => {
-    window.pasteImage = (allowed) => {
-      window.allowUpload = allowed;
-      const clipboardData = new DataTransfer();
-      clipboardData.items.add(
-        new File([new Uint8Array([1, 2, 3])], "clip.png", {
-          type: "image/png",
-        }),
-      );
-      document.querySelector(".cm-content").dispatchEvent(
-        new ClipboardEvent("paste", {
-          clipboardData,
-          bubbles: true,
-          cancelable: true,
-        }),
-      );
-    };
-    pasteImage(false);
+    const clipboardData = new DataTransfer();
+    clipboardData.items.add(
+      new File([new Uint8Array([1, 2, 3])], "clip.png", {
+        type: "image/png",
+      }),
+    );
+    document.querySelector(".cm-content").dispatchEvent(
+      new ClipboardEvent("paste", {
+        clipboardData,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
   });
-  await page.waitForFunction(() => !document.querySelector("#upload").disabled);
-  assert.equal(await page.evaluate(() => window.received), undefined);
-  await page.evaluate(() => pasteImage(true));
   await wait(".image img");
   assert.deepEqual(await page.evaluate(() => window.received), {
     image: [1, 2, 3],
     extension: "png",
   });
+  await page.locator(".cm-content").evaluate((content) => {
+    const dataTransfer = new DataTransfer();
+    dataTransfer.items.add(new File(["x"], "drop.jpg", { type: "image/jpeg" }));
+    const { x, y } = content.getBoundingClientRect();
+    for (const type of ["dragover", "drop"])
+      content.dispatchEvent(
+        new DragEvent(type, {
+          dataTransfer,
+          clientX: x + 50,
+          clientY: y + 38,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+  });
+  await page.locator(".image img").nth(1).waitFor();
+  assert.equal(await page.evaluate(() => window.received.extension), "jpeg");
   await page.evaluate(() => (window.badUpload = true));
   await click("upload");
   await wait("#status.error");
   assert.match(await page.locator("#status").innerText(), /上传失败/);
   console.log(
     "Nested lists, math, outline, file navigation, code copy and upload passed",
+  );
+  const width = () => page.locator("#panel").evaluate((el) => el.offsetWidth);
+  const oldWidth = await width();
+  const divider = await page.locator("#splitter").boundingBox();
+  await page.mouse.move(divider.x + 4, divider.y + 60);
+  await page.mouse.down();
+  await page.mouse.move(divider.x + 104, divider.y + 65, { steps: 4 });
+  await page.mouse.up();
+  await click("files");
+  assert.equal(await width(), oldWidth + 100);
+  await click("outline");
+  await page.locator("#splitter").focus();
+  await key("ArrowLeft");
+  assert.equal(await width(), oldWidth + 84);
+  await page.mouse.move(divider.x + 88, divider.y + 60);
+  await page.mouse.down();
+  await page.mouse.move(divider.x + 4, divider.y + 60);
+  await page.mouse.up();
+
+  const images = [
+    "# 图册",
+    '[手册](<old.md> "标题")',
+    '![截图](a%20b.png "说明") ![同图](a%20b.png)',
+    "![旧图](https://images.example/old.png) ![丢失](lost.png)",
+    "",
+    '<img alt="样图 src=skip.png" src="test.jpg">',
+    "",
+    "![引用][ref]",
+    "",
+    "[ref]: ref.gif",
+    "",
+    "`![代码](skip.png)`",
+    "```md",
+    "![忽略](skip.png)",
+    "```",
+    "末尾",
+  ].join("\r\n");
+  await page.evaluate((text) => (window.saved = text), images);
+  await click("open");
+  await page.locator(".link.editable").click();
+  await page.keyboard.insertText("new.md");
+  await key("Enter");
+  await page.locator(".image").filter({ hasText: "样图" }).click();
+  await page.keyboard.insertText("updated.jpg");
+  await key("Enter");
+  await click("save");
+  const changed = images
+    .replace("old.md", "new.md")
+    .replace("test.jpg", "updated.jpg");
+  assert.equal(await page.evaluate(() => saved), changed);
+  await click("images");
+  await click("upload-all");
+  await wait("#status.error");
+  assert.match(
+    await page.locator("#status").innerText(),
+    /已上传 3 张，更新 4 处，1 张失败.*lost.png/,
+  );
+  assert.deepEqual(await page.evaluate(() => window.uploads.sort()), [
+    "a b.png",
+    "lost.png",
+    "ref.gif",
+    "updated.jpg",
+  ]);
+  await click("save");
+  assert.equal(
+    await page.evaluate(() => saved),
+    changed
+      .replaceAll("a%20b.png", "https://images.example/a%20b.png")
+      .replace("updated.jpg", "https://images.example/updated.jpg")
+      .replace("ref.gif", "https://images.example/ref.gif"),
+  );
+  await click("undo");
+  await click("save");
+  assert.equal(await page.evaluate(() => saved), changed);
+
+  await click("new");
+  await page.keyboard.insertText("- 上级\n  > [!note]");
+  await key("Enter");
+  await page.keyboard.insertText("``` rust");
+  await key("Enter");
+  await page.keyboard.insertText("```");
+  await key("Control+s");
+  const empty = "- 上级\n  > [!note]\n  > ``` rust\n  > ```";
+  assert.equal(await page.evaluate(() => saved), empty);
+  await page.locator(".fence-start").click();
+  await key("End");
+  await key("Enter");
+  await page.keyboard.insertText("fn main() {");
+  await key("Enter");
+  await key("Tab");
+  await page.keyboard.insertText("let a = 1;");
+  await key("Enter");
+  await page.keyboard.insertText("let b = 2;");
+  await key("Enter");
+  await key("Shift+Tab");
+  await page.keyboard.insertText("}");
+  await key("Control+Home");
+  await click("save");
+  const rust = "fn main() {\n  let a = 1;\n  let b = 2;\n}";
+  assert.equal(
+    await page.evaluate(() => saved),
+    empty.replace(
+      "rust\n",
+      "rust\n  > " + rust.replaceAll("\n", "\n  > ") + "\n",
+    ),
+  );
+  assert.equal(await page.locator(".alert .hljs-keyword").count(), 3);
+  assert.equal(
+    await page
+      .locator(".alert.fence-start")
+      .innerText()
+      .then((s) => s.trim()),
+    "rust",
+  );
+  assert.deepEqual(await page.locator(".alert").allTextContents(), [
+    "Note",
+    "rust",
+    ...rust.split("\n"),
+    "",
+  ]);
+  await page.locator(".alert .copy").click();
+  await wait(".copy:has-text('已复制')");
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), rust);
+  console.log(
+    "Direct URL editing, local image uploads, resize and nested Rust input passed",
   );
   await click("new");
   const title = "多通道采样记录与传输路径的连续测量和数据校准";

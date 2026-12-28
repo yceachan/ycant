@@ -121,6 +121,7 @@ fn resolve_image(note: &Path, name: &str) -> Result<PathBuf, String> {
     let dir = note.parent().ok_or("缺少文档目录")?;
     let image = dir.join(name).canonicalize().map_err(|e| e.to_string())?;
     if !image.starts_with(dir)
+        || !image.is_file()
         || !matches!(
             image
                 .extension()
@@ -160,7 +161,8 @@ fn main() {
             local_image,
             workspace::folder,
             workspace::open_entry,
-            picgo::upload_image
+            picgo::upload_image,
+            picgo::upload_local_image
         ])
         .run(tauri::generate_context!())
         .expect("启动 ycant 失败");

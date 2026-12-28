@@ -13,6 +13,7 @@ import {
 } from "@codemirror/state";
 import { frontMatter, markdown, outline, writingKeys } from "./markdown";
 import { CopyCode, highlight, codeRanges } from "./code";
+import { destinations, localImage, type Destination } from "./links";
 import type { Tree } from "@lezer/common";
 import { mount } from "pele-elk-enhance";
 import { invoke } from "@tauri-apps/api/core";
@@ -27,6 +28,9 @@ function enter(view: EditorView, pos: number) {
   view.focus();
 }
 class Content extends WidgetType {
+  ignoreEvent(event: Event) {
+    return this.kind !== "image" || event.type !== "mousedown";
+  }
   constructor(
     readonly kind: string,
     readonly value: string,
@@ -46,10 +50,11 @@ class Content extends WidgetType {
   toDOM(view: EditorView) {
     const el = document.createElement(this.block ? "div" : "span");
     el.className = "preview " + this.kind;
-    el.addEventListener("mousedown", (e) => {
-      e.preventDefault();
-      enter(view, view.posAtDOM(el));
-    });
+    if (this.kind !== "image")
+      el.addEventListener("mousedown", (e) => {
+        e.preventDefault();
+        enter(view, view.posAtDOM(el));
+      });
     if (this.kind === "alert-title") el.textContent = this.value;
     if (this.kind === "math" || this.kind === "display")
       katex.render(this.value, el, {
@@ -78,7 +83,11 @@ class Content extends WidgetType {
         },
       );
     if (this.kind === "image") {
-      const label = this.value.match(/^!\[([^\]]*)\]/)?.[1] || "图片";
+      const label =
+        this.value.match(/^!\[([^\]]*)\]/)?.[1] ||
+        this.value.match(/\salt=["']([^"']*)["']/i)?.[1] ||
+        "图片";
+      el.title = "点击编辑图片地址";
       el.textContent = "▧ " + label;
       const img = new Image();
       img.alt = label;
@@ -99,9 +108,9 @@ class Content extends WidgetType {
         };
         img.src = url;
       };
-      const name = this.url.replace(/^<|>$/g, "");
+      const name = this.url;
       if (/^https?:\/\//i.test(name)) load(name);
-      else if (name && !/^(?:[a-z]+:|\/|\\)/i.test(name)) {
+      else if (localImage(name)) {
         Promise.resolve()
           .then(() =>
             invoke<ArrayBuffer>("local_image", {
@@ -200,6 +209,7 @@ class Diagram extends WidgetType {
 }
 
 export function preview() {
+  let links: Map<number, Destination>;
   const diagrams = new Map<number, Diagram>();
   let tokens = new Map<string, ReturnType<typeof highlight>>();
   let header = "";
@@ -214,6 +224,7 @@ export function preview() {
       tree = markdown.parse(
         header.replace(/[^\n]/g, " ") + input.slice(header.length),
       );
+      links = destinations(tree, doc);
     }
     const dec: Range<Decoration>[] = [];
     const nextTokens = new Map<string, ReturnType<typeof highlight>>();
@@ -244,8 +255,15 @@ export function preview() {
         }).range(a, b),
       );
     };
-    const line = (pos: number, cls: string) =>
-      dec.push(Decoration.line({ class: cls }).range(doc.lineAt(pos).from));
+    const line = (pos: number, cls: string, indent = 0) =>
+      dec.push(
+        Decoration.line({
+          class: cls,
+          attributes: indent
+            ? { style: "--quote-indent:" + indent }
+            : undefined,
+        }).range(doc.lineAt(pos).from),
+      );
     const text = (a: number, b: number) => doc.sliceString(a, b);
     const highlighted = (value: string, language: string) => {
       const key = language + "\n" + value;
@@ -266,8 +284,10 @@ export function preview() {
     }
     const alerts = new Map<number, string>();
     const quoteMark = (from: number, to: number) => {
-      if (!selected(from, to))
-        hide(from, to + Number(text(to, to + 1) === " "));
+      const row = doc.lineAt(from);
+      const start = text(row.from, from).trim() ? from : row.from;
+      if (!selected(start, to))
+        hide(start, to + Number(text(to, to + 1) === " "));
     };
     tree.iterate({
       enter({ node, from, to, name }) {
@@ -348,6 +368,7 @@ export function preview() {
           const first = doc.lineAt(from),
             last = doc.lineAt(to);
           const alert = /^>\s*\[!([\w-]+)\]/.exec(text(from, first.to));
+          const indent = first.text.search(/\S|$/);
           let cls = "quote";
           if (alert) {
             const type = alert[1].toLowerCase();
@@ -360,6 +381,7 @@ export function preview() {
               cls +
                 (i === first.number ? " quote-start" : "") +
                 (i === last.number ? " quote-end" : ""),
+              indent,
             );
         }
         if (name === "HorizontalRule" && !active) {
@@ -371,20 +393,25 @@ export function preview() {
           replace(from, to, "table", text(from, to), true);
           return false;
         }
-        if (name === "Image") {
-          const url = node.getChild("URL");
-          if (
-            !state.selection.ranges.some((r) => r.from < to && r.to >= from) &&
-            url
-          )
-            replace(
-              from,
-              to,
-              "image",
-              text(from, to),
-              false,
-              text(url.from, url.to),
-            );
+        if (name === "Image" || name === "HTMLTag" || name === "HTMLBlock") {
+          for (let pos = from; pos < to;) {
+            const image = links.get(pos);
+            if (!image) break;
+            const { from: start, to: end, url } = image;
+            if (
+              !state.selection.ranges.some((r) => r.from < end && r.to > start)
+            )
+              replace(
+                start,
+                end,
+                "image",
+                text(start, end),
+                false,
+                text(url.from, url.to),
+              );
+            if (name !== "HTMLBlock") break;
+            pos = end + text(end, to).search(/\S|$/);
+          }
           return false;
         }
         if (name.startsWith("SetextHeading")) {
@@ -416,7 +443,7 @@ export function preview() {
           }
           if (name === "InlineCode") return false;
         }
-        if (name === "Link") {
+        if (name === "Link" || name === "Autolink") {
           const type = alerts.get(from);
           if (type) {
             if (!active)
@@ -428,13 +455,27 @@ export function preview() {
               );
             return false;
           }
-          mark(from, to, "link");
-          if (!active) {
+          const link = links.get(from);
+          const editing = state.selection.ranges.some(
+            (r) => r.from < to && r.to > from,
+          );
+          if (!editing && link)
+            dec.push(
+              Decoration.mark({
+                class: "link editable",
+                attributes: {
+                  "data-start": String(from),
+                  title: "点击编辑链接地址",
+                },
+              }).range(from, to),
+            );
+          else mark(from, to, "link");
+          if (!editing) {
             hide(from, from + 1);
             const close = node.getChildren("LinkMark")[1];
             if (close) hide(close.from, to);
           }
-          return false;
+          return;
         }
         if (name === "QuoteMark") quoteMark(from, to);
         if (
@@ -498,10 +539,52 @@ export function preview() {
   });
   return {
     field,
-    keys: writingKeys(
-      () => tree,
-      () => plain,
-    ),
+    links: () => links.values(),
+    editLinks: EditorView.domEventHandlers({
+      mousedown(event, view) {
+        if (event.button !== 0 || event.shiftKey) return false;
+        const el = (event.target as Element).closest<HTMLElement>(
+          ".image, .link.editable",
+        );
+        if (!el) return false;
+        const link = links.get(
+          el.dataset.start ? Number(el.dataset.start) : view.posAtDOM(el),
+        );
+        if (!link) return false;
+        event.preventDefault();
+        view.dispatch({
+          selection: { anchor: link.url.from, head: link.url.to },
+          scrollIntoView: true,
+        });
+        view.focus();
+        return true;
+      },
+    }),
+    keys: [
+      {
+        key: "Enter",
+        run(view: EditorView) {
+          if (plain || view.composing) return false;
+          const range = view.state.selection.main;
+          for (const { url, from, to } of links.values()) {
+            if (
+              range.from >= url.from &&
+              range.to <= url.to &&
+              url.from > from &&
+              url.to < to
+            ) {
+              enter(view, to);
+              return true;
+            }
+          }
+          return false;
+        },
+      },
+      ...writingKeys(
+        () => tree,
+        () => plain,
+      ),
+    ],
     headings: (doc: EditorState["doc"]) => outline(tree, doc),
     destroy() {
       for (const d of diagrams.values()) d.dispose();

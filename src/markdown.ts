@@ -1,5 +1,5 @@
 import { parser, GFM } from "@lezer/markdown";
-import type { Tree } from "@lezer/common";
+import type { SyntaxNode, Tree } from "@lezer/common";
 import { EditorSelection, type Text } from "@codemirror/state";
 import type { Command } from "@codemirror/view";
 import type { Heading } from "./navigation";
@@ -79,6 +79,48 @@ export function writingKeys(tree: () => Tree, plain: () => boolean) {
       const pos = selection.main.head,
         line = doc.lineAt(pos);
       const mark = tree().resolveInner(line.from + line.text.search(/\S|$/), 1);
+      if (mark.name === "QuoteMark" && action !== "Backspace") {
+        let node: SyntaxNode | null = tree().resolveInner(pos, -1);
+        while (node && node.name !== "FencedCode" && node.name !== "Blockquote")
+          node = node.parent;
+        const fence = node?.name === "FencedCode" ? node : null;
+        const opening = fence && doc.lineAt(fence.from);
+        const quote = /^(?:[ \t]*> ?)+/.exec(opening?.text ?? line.text)?.[0];
+        if (!quote || pos < line.from + quote.length) return false;
+        const start = line.from + quote.length;
+        const body = line.text.slice(quote.length);
+        if (action === "Enter") {
+          if (!fence && !body.trim()) {
+            view.dispatch({
+              changes: { from: line.from, to: line.to },
+              userEvent: "delete.backward",
+            });
+            return true;
+          }
+          const indent = /^\s*/.exec(doc.sliceString(start, pos))![0];
+          const prefix = quote.endsWith(">") ? quote + " " : quote;
+          view.dispatch(view.state.replaceSelection("\n" + prefix + indent), {
+            scrollIntoView: true,
+            userEvent: "input",
+          });
+          return true;
+        }
+        if (fence && opening?.number !== line.number) {
+          const deeper = action === "Tab";
+          const count = Math.min(2, body.search(/\S|$/));
+          const changes = view.state.changes(
+            deeper
+              ? { from: start, insert: "  " }
+              : { from: start, to: start + count },
+          );
+          view.dispatch({
+            changes,
+            selection: EditorSelection.cursor(changes.mapPos(pos, 1)),
+            userEvent: "input.indent",
+          });
+          return true;
+        }
+      }
       if (
         action === "Enter" &&
         line.text === "$$" &&

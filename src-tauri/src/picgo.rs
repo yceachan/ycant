@@ -1,5 +1,6 @@
+use crate::{resolve_image, Current};
 use std::{fs, path::Path, process::Command};
-use tauri::AppHandle;
+use tauri::{AppHandle, State};
 use tauri_plugin_dialog::DialogExt;
 
 fn result_url(stdout: &[u8]) -> Result<String, String> {
@@ -40,6 +41,21 @@ fn upload(path: &Path) -> Result<String, String> {
         ));
     }
     result_url(&output.stdout)
+}
+
+#[tauri::command]
+pub async fn upload_local_image(
+    current: State<'_, Current>,
+    name: String,
+) -> Result<String, String> {
+    let note = current
+        .0
+        .lock()
+        .unwrap()
+        .file
+        .clone()
+        .ok_or("请先保存文档")?;
+    upload(&resolve_image(&note, &name)?)
 }
 
 #[tauri::command]

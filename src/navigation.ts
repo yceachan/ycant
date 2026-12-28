@@ -8,6 +8,8 @@ import {
   Save,
   SaveAll,
   ImageUp,
+  ChevronDown,
+  Images,
   Undo2,
   Redo2,
   Search,
@@ -39,6 +41,8 @@ export function navigation(
     undo: Undo2,
     redo: Redo2,
     upload: ImageUp,
+    images: ChevronDown,
+    "upload-all": Images,
     find: Search,
     mode: CodeXml,
     folder: FolderOpen,
@@ -46,10 +50,35 @@ export function navigation(
   })) {
     const button = get(id);
     button.prepend(createElement(icon));
-    button.setAttribute("aria-label", button.title.split(" Ctrl")[0]);
+    if (button.title)
+      button.setAttribute("aria-label", button.title.split(" Ctrl")[0]);
   }
   const panel = get("panel"),
     narrow = matchMedia("(max-width: 720px)");
+  const splitter = get("splitter");
+  const resize = (width: number) =>
+    panel.style.setProperty("--panel-width", width + "px");
+  let offset = 0;
+  splitter.onpointerdown = (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    offset = panel.offsetWidth - e.clientX;
+    splitter.setPointerCapture(e.pointerId);
+  };
+  splitter.onpointermove = (e) => {
+    if (splitter.hasPointerCapture(e.pointerId)) resize(e.clientX + offset);
+  };
+  splitter.onkeydown = (e) => {
+    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+    e.preventDefault();
+    resize(panel.offsetWidth + (e.key === "ArrowLeft" ? -16 : 16));
+  };
+  new ResizeObserver(() => {
+    splitter.setAttribute(
+      "aria-valuenow",
+      String(Math.round((panel.offsetWidth / innerWidth) * 100)),
+    );
+  }).observe(panel);
   const show = (visible: boolean) => {
     panel.hidden = !visible;
     get("sidebar").setAttribute("aria-expanded", String(visible));

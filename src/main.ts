@@ -19,6 +19,7 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import { ask } from "@tauri-apps/plugin-dialog";
 import { navigation } from "./navigation";
 import { frontMatter } from "./markdown";
+import { localImage } from "./links";
 import { Source } from "./document";
 import { preview, toggle } from "./preview";
 import "katex/dist/katex.min.css";
@@ -44,7 +45,8 @@ const nav = navigation(
   },
   (e) => status(e, true),
 );
-let uploadAnchor: number | undefined;
+const pending = new Set<{ pos: number }>();
+let uploadingAll = false;
 const dirty = () => source.text !== saved;
 function status(message = "", failed = false) {
   const title = file.split(/[\\/]/).at(-1) || "未命名";
@@ -91,22 +93,31 @@ function load(note: Note = { path: "", text: "" }) {
           ...defaultKeymap,
         ]),
         rendering.field,
+        rendering.editLinks,
         EditorView.domEventHandlers({
           paste(event) {
-            const image = Array.from(event.clipboardData?.files ?? []).find(
-              (f) => f.type.startsWith("image/"),
+            return insertFiles(
+              event.clipboardData,
+              view.state.selection.main.head,
             );
-            if (!image) return false;
-            event.preventDefault();
-            void upload(image);
-            return true;
+          },
+          dragover(event) {
+            return Array.from(event.dataTransfer?.items ?? []).some(
+              (item) => item.kind === "file" && item.type.startsWith("image/"),
+            );
+          },
+          drop(event) {
+            return insertFiles(
+              event.dataTransfer,
+              view.posAtCoords(event) ?? view.state.selection.main.head,
+            );
           },
         }),
         EditorView.updateListener.of((update) => {
           for (const tr of update.transactions) source.update(tr);
           if (update.docChanged) {
-            if (uploadAnchor !== undefined)
-              uploadAnchor = update.changes.mapPos(uploadAnchor, 1);
+            for (const anchor of pending)
+              anchor.pos = update.changes.mapPos(anchor.pos, 1);
             nav.update(
               rendering.headings(update.state.doc),
               update.state.selection.main.head,
@@ -141,54 +152,118 @@ async function discard() {
     }))
   );
 }
-async function upload(image?: File) {
-  if (uploadAnchor !== undefined || busy) return;
-  const target = view;
-  uploadAnchor = view.state.selection.main.head;
+function imageURL(address: string) {
+  return new URL(address).href
+    .replaceAll("(", "%28")
+    .replaceAll(")", "%29")
+    .replaceAll("'", "%27");
+}
+function insertFiles(data: DataTransfer | null, pos: number) {
+  const files = Array.from(data?.files ?? []).filter((f) =>
+    f.type.startsWith("image/"),
+  );
+  if (!files.length) return false;
+  void upload(pos, files);
+  return true;
+}
+async function upload(pos: number, files?: File[]) {
+  const target = view,
+    anchor = { pos };
+  pending.add(anchor);
   get("upload").setAttribute("disabled", "");
   try {
-    if (
-      image &&
-      !(await ask("将剪贴板图片上传到 PicGo 配置的图床并插入文档？", {
-        title: "上传图片",
-        okLabel: "上传",
-        cancelLabel: "取消",
-      }))
-    )
-      return;
-    if (target !== view) return;
-    status("正在上传图片…");
-    const args = image
-      ? {
-          image: Array.from(new Uint8Array(await image.arrayBuffer())),
-          extension: image.type.slice(6),
-        }
-      : {};
-    const address = await invoke<string | null>("upload_image", args);
-    if (target !== view) return;
-    if (address) {
-      const url = new URL(address).href
-        .replaceAll("(", "%28")
-        .replaceAll(")", "%29");
-      const insert = "![图片](" + url + ")";
-      view.dispatch({
-        changes: { from: uploadAnchor, insert },
-        selection: { anchor: uploadAnchor + insert.length },
-        scrollIntoView: true,
-        userEvent: "input",
-      });
+    for (const image of files ?? [undefined]) {
+      status("正在上传图片…");
+      const args = image
+        ? {
+            image: Array.from(new Uint8Array(await image.arrayBuffer())),
+            extension: image.type.slice(6),
+          }
+        : {};
+      if (target !== view) return;
+      const address = await invoke<string | null>("upload_image", args);
+      if (target !== view) return;
+      if (address) {
+        const insert = "![图片](" + imageURL(address) + ")";
+        const follow = view.state.selection.main.head === anchor.pos;
+        view.dispatch({
+          changes: { from: anchor.pos, insert },
+          selection: follow
+            ? { anchor: anchor.pos + insert.length }
+            : undefined,
+          scrollIntoView: follow,
+          userEvent: "input",
+        });
+      }
     }
     status();
-    view.focus();
   } catch (e) {
     if (target === view) status(String(e), true);
   } finally {
-    uploadAnchor = undefined;
-    get("upload").removeAttribute("disabled");
+    pending.delete(anchor);
+    if (!pending.size) get("upload").removeAttribute("disabled");
+  }
+}
+function localImages() {
+  const images = new Map<number, { from: number; to: number; name: string }>();
+  for (const { image, url } of rendering.links()) {
+    if (!image) continue;
+    const name = view.state.sliceDoc(url.from, url.to);
+    if (localImage(name)) images.set(url.from, { ...url, name });
+  }
+  return images.values();
+}
+async function uploadAll() {
+  get("image-menu").hidePopover();
+  if (uploadingAll || busy) return;
+  const names = new Set(Array.from(localImages(), (image) => image.name));
+  if (!names.size) return status("没有需要上传的本地图片");
+  if (!file) return status("请先保存文档", true);
+  const target = view,
+    path = file;
+  const uploaded = new Map<string, string>(),
+    failed: string[] = [];
+  uploadingAll = true;
+  get("upload-all").setAttribute("disabled", "");
+  try {
+    for (const name of names) {
+      status(
+        `正在上传图片 ${uploaded.size + failed.length + 1}/${names.size}…`,
+      );
+      try {
+        const address = await invoke<string>("upload_local_image", {
+          name: decodeURIComponent(name),
+        });
+        uploaded.set(name, imageURL(address));
+      } catch (e) {
+        failed.push(name + " · " + String(e));
+      }
+      if (target !== view) return;
+      if (path !== file) return status("文档路径已更改，已停止上传", true);
+    }
+    // Read fresh syntax ranges so edits made during upload are preserved.
+    const changes = [];
+    for (const { from, to, name } of localImages()) {
+      const insert = uploaded.get(name);
+      if (insert) changes.push({ from, to, insert });
+    }
+    if (changes.length) view.dispatch({ changes, userEvent: "input.upload" });
+    status(
+      `已上传 ${uploaded.size} 张，更新 ${changes.length} 处` +
+        (failed.length
+          ? `，${failed.length} 张失败 · ${failed.join("\n")}`
+          : ""),
+      !!failed.length,
+    );
+  } finally {
+    uploadingAll = false;
+    get("upload-all").removeAttribute("disabled");
   }
 }
 async function run(action: string, path?: string) {
-  if (action === "upload") return upload();
+  if (action === "upload" && !busy)
+    return upload(view.state.selection.main.head);
+  if (action === "upload-all") return uploadAll();
   if (action === "sidebar") {
     nav.toggle();
     return;
@@ -237,7 +312,7 @@ async function run(action: string, path?: string) {
   }
 }
 for (const button of document.querySelectorAll<HTMLButtonElement>(
-  "header button",
+  "header button:not([popovertarget])",
 )) {
   button.onmousedown = (e) => e.preventDefault();
   button.onclick = () => void run(button.id);

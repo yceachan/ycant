@@ -26,13 +26,30 @@
         <button id="undo" title="撤销 Ctrl+Z"></button>
         <button id="redo" title="重做 Ctrl+Shift+Z"></button>
         <i></i>
-        <button id="upload" title="使用 PicGo 上传图片"></button>
+        <button id="upload" title="选择图片并上传到 PicGo"></button>
+        <button
+          id="images"
+          aria-label="图片菜单"
+          popovertarget="image-menu"
+        ></button>
+        <div id="image-menu" popover>
+          <button id="upload-all">上传所有图片</button>
+          <small>仅上传本文档中的本地图片</small>
+        </div>
         <button id="find" title="查找 Ctrl+F"></button>
         <button id="mode" aria-pressed="false" title="切换源码 Ctrl+/"></button>
       </nav>
     </header>
     <div id="workspace">
       <aside id="panel" aria-label="导航">
+        <div
+          id="splitter"
+          role="separator"
+          tabindex="0"
+          aria-label="侧栏宽度"
+          aria-orientation="vertical"
+          aria-controls="panel"
+        ></div>
         <div role="tablist" aria-label="文档导航">
           <button id="files" role="tab" aria-controls="tree">文件</button>
           <button id="outline" role="tab" aria-controls="headings">大纲</button>
