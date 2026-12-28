@@ -758,6 +758,144 @@ try {
   assert.doesNotMatch(await page.title(), /●/);
   assert.equal(await page.locator("#conflict").isVisible(), false);
   console.log("External reload, conflict, overwrite and restore passed");
+  const footerAtBottom = async () =>
+    assert.ok(
+      await page
+        .locator("footer")
+        .evaluate(
+          (el) => Math.abs(el.getBoundingClientRect().bottom - innerHeight) < 1,
+        ),
+    );
+  await footerAtBottom();
+  await page.evaluate(() => (window.discard = false));
+  await changeDisk(null);
+  await wait("#missing");
+  await key("Control+Home");
+  await wait("#status:has-text('已删除')");
+  await footerAtBottom();
+  for (const id of ["new", "open", "close"]) {
+    await click(id);
+    await wait("#missing");
+    await wait(".cm-line:has-text('最新版本')");
+  }
+  // Another writer wins the race with explicit recreation.
+  await page.evaluate(() => (window.saved = "替代文件"));
+  await click("recreate");
+  await wait("#conflict");
+  await footerAtBottom();
+  assert.equal(await page.evaluate(() => saved), "替代文件");
+  await wait(".cm-line:has-text('最新版本')");
+  await click("restore");
+  await wait(".cm-line:has-text('替代文件')");
+  await footerAtBottom();
+  await changeDisk(null);
+  await wait("#missing");
+  await key("Control+s");
+  await page.waitForFunction(() => window.saved === "替代文件");
+  assert.equal(await page.locator("#missing").isVisible(), false);
+  await page.evaluate(() => (window.saved = null));
+  await click("new");
+  await wait("#missing");
+  await click("save-copy");
+  await wait("#name:has-text('另存.md')");
+  assert.equal(await page.evaluate(() => saved), "替代文件");
+
+  // Hold the native command while sending real keyboard input to the old view.
+  async function delay(command) {
+    await page.evaluate((name) => {
+      const api = window.__TAURI_INTERNALS__;
+      const invoke = api.invoke;
+      api.invoke = async (cmd, args) => {
+        if (cmd !== name) return invoke(cmd, args);
+        api.invoke = invoke;
+        await new Promise((resolve) => (window.resume = resolve));
+        delete window.resume;
+        return invoke(cmd, args);
+      };
+    }, command);
+  }
+  await delay("open_note");
+  await click("open");
+  await page.waitForFunction(() => window.resume !== undefined);
+  await page.keyboard.type("lost-input");
+  assert.doesNotMatch(
+    await page.locator(".cm-content").innerText(),
+    /lost-input/,
+  );
+  await page.evaluate(() => {
+    window.saved = "文档 B";
+    window.resume();
+  });
+  await wait(".cm-line:has-text('文档 B')");
+  await key("Control+End");
+  await page.keyboard.insertText("可读写");
+  await click("save");
+  assert.equal(await page.evaluate(() => saved), "文档 B可读写");
+
+  await delay("upload_image");
+  await click("upload");
+  await page.waitForFunction(() => window.resume !== undefined);
+  await changeDisk("重载正文");
+  await wait(".cm-line:has-text('重载正文')");
+  await page.evaluate(() => window.resume());
+  await wait("#upload:enabled");
+  await click("save");
+  assert.equal(await page.evaluate(() => saved), "重载正文");
+  console.log(
+    "Missing file, concurrent recreation, slow open and stale upload passed",
+  );
+
+  const quotedCode = "> [!note]\n> ```rust\n> old\n> ```\n";
+  const pasted = "fn test() {\n\n  call();\n}";
+  await changeDisk(quotedCode);
+  await wait(".code-line:has-text('old')");
+  await page.locator(".code-line:has-text('old')").click();
+  await key("Control+a");
+  await page.evaluate((text) => navigator.clipboard.writeText(text), pasted);
+  await key("Control+v");
+  await wait(".code-line:has-text('call')");
+  await key("Control+a");
+  assert.equal(await copySelection(), pasted);
+  await key("Tab");
+  await click("save");
+  assert.equal(
+    await page.evaluate(() => saved),
+    quotedCode.replace("old", "  fn test() {\n> \n>     call();\n>   }"),
+  );
+  await key("Shift+Tab");
+  await click("save");
+  assert.equal(
+    await page.evaluate(() => saved),
+    quotedCode.replace("old", pasted.replaceAll("\n", "\n> ")),
+  );
+
+  const emptyFence = "```rust\n```\n";
+  await changeDisk(emptyFence);
+  await wait(".fence-start:not(.alert)");
+  await page.locator(".fence-start").click();
+  await key("Control+a");
+  assert.doesNotMatch(await page.title(), /●/);
+  await page.keyboard.type("abc");
+  await click("save");
+  assert.equal(await page.evaluate(() => saved), "```rust\nabc\n```\n");
+  const refs = "[文档][id] 和 [另一处][id]\n\n[id]: old.md\n";
+  await changeDisk(refs);
+  await wait(".link.editable");
+  await page.locator(".link.editable").last().click();
+  await page.keyboard.insertText("new.md");
+  await key("Enter");
+  await page.keyboard.insertText("。");
+  await key("Control+End");
+  await key("ArrowLeft");
+  await key("Enter");
+  await click("save");
+  assert.equal(
+    await page.evaluate(() => saved),
+    "[文档][id] 和 [另一处][id]。\n\n[id]: new.md\n\n",
+  );
+  console.log(
+    "Quoted paste, multiline indent, empty code and reference editing passed",
+  );
   assert.deepEqual(errors, []);
   console.log(
     "Round trip, diagrams, IME, clipboard, history, find, cursor, scroll and save errors passed",

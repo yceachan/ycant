@@ -142,7 +142,9 @@ button[disabled] {
   max-width: 40%;
   font-weight: 550;
 }
-#conflict {
+#conflict,
+#missing {
+  grid-row: 2;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -151,7 +153,8 @@ button[disabled] {
   background: var(--soft);
   border-bottom: 1px solid var(--line);
 }
-#conflict button {
+#conflict button,
+#missing button {
   flex: none;
   color: var(--accent);
   border: 1px solid currentColor;
@@ -678,6 +681,7 @@ th {
   background: var(--subtle);
 }
 footer {
+  grid-row: 4;
   border-top: 1px solid var(--line);
   font-size: 12px;
   color: var(--muted);

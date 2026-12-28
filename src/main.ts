@@ -44,15 +44,23 @@ const nav = navigation(
 const pending = new Set<{ pos: number }>();
 let uploadingAll = false;
 const dirty = () => source.text !== saved;
-let conflict: string | undefined;
+// undefined means in sync, null means the file disappeared.
+let conflict: string | null | undefined;
+const needsSave = () => dirty() || conflict !== undefined;
 let timer: number;
 
-function setConflict(disk?: string) {
+function setConflict(disk?: string | null) {
   conflict = disk;
-  get("conflict").hidden = disk === undefined;
+  get("conflict").hidden = typeof disk !== "string";
+  get("missing").hidden = disk !== null;
 }
 
-function reconcile(disk: string, restore = false) {
+function reconcile(disk: string | null, restore = false) {
+  if (disk === null) {
+    setConflict(null);
+    status();
+    return;
+  }
   if (!restore && disk === saved) {
     if (conflict !== undefined) {
       setConflict();
@@ -60,8 +68,9 @@ function reconcile(disk: string, restore = false) {
     }
     return;
   }
-  if (!restore && dirty() && disk !== source.text) {
+  if (!restore && needsSave() && disk !== source.text) {
     setConflict(disk);
+    status();
     return;
   }
   setConflict();
@@ -96,7 +105,7 @@ function queueRefresh() {
     if (busy || view.composing) return queueRefresh();
     const baseline = saved;
     try {
-      const disk = await invoke<string>("read_current");
+      const disk = await invoke<string | null>("read_current");
       if (id !== timer || path !== file) return;
       if (busy || view.composing || baseline !== saved) return queueRefresh();
       reconcile(disk);
@@ -121,11 +130,18 @@ async function watch() {
 
 function status(message = "", failed = false) {
   const title = file.split(/[\\/]/).at(-1) || "未命名";
-  document.title = (dirty() ? "● " : "") + title + " — ycant";
-  get("name").textContent = (dirty() ? "● " : "") + title;
+  document.title = (needsSave() ? "● " : "") + title + " — ycant";
+  get("name").textContent = (needsSave() ? "● " : "") + title;
   get("name").title = file;
   get("status").textContent =
-    message || (dirty() ? "尚未保存" : file ? "已保存" : "新文档");
+    message ||
+    (conflict === null
+      ? "原文件已删除"
+      : needsSave()
+        ? "尚未保存"
+        : file
+          ? "已保存"
+          : "新文档");
   get("status").classList.toggle("error", failed);
   const { doc, selection } = view.state;
   const line = doc.lineAt(selection.main.head);
@@ -222,14 +238,25 @@ function mode() {
   view.focus();
 }
 async function discard() {
-  return (
-    !dirty() ||
-    (await ask("文档有未保存的修改。放弃这些修改？", {
+  // A new/open shortcut can arrive before the watcher reports deletion.
+  let warning = "文档有未保存的修改。放弃这些修改？";
+  if (file && !needsSave()) {
+    try {
+      if ((await invoke<string | null>("read_current")) === null)
+        reconcile(null);
+      else if (!needsSave()) return true;
+    } catch (e) {
+      warning = String(e) + "。仍要放弃编辑器中的内容？";
+    }
+  } else if (!needsSave()) return true;
+  return ask(
+    conflict === null ? "原文件已删除。放弃编辑器中的内容？" : warning,
+    {
       title: "ycant",
       kind: "warning",
       okLabel: "放弃修改",
       cancelLabel: "继续编辑",
-    }))
+    },
   );
 }
 function imageURL(address: string) {
@@ -247,7 +274,7 @@ function insertFiles(data: DataTransfer | null, pos: number) {
   return true;
 }
 async function upload(pos: number, files?: File[]) {
-  const target = view,
+  const target = source,
     anchor = { pos };
   pending.add(anchor);
   get("upload").setAttribute("disabled", "");
@@ -260,9 +287,9 @@ async function upload(pos: number, files?: File[]) {
             extension: image.type.slice(6),
           }
         : {};
-      if (target !== view) return;
+      if (target !== source) return;
       const address = await invoke<string | null>("upload_image", args);
-      if (target !== view) return;
+      if (target !== source) return;
       if (address) {
         const insert = "![图片](" + imageURL(address) + ")";
         const follow = view.state.selection.main.head === anchor.pos;
@@ -278,7 +305,7 @@ async function upload(pos: number, files?: File[]) {
     }
     status();
   } catch (e) {
-    if (target === view) status(String(e), true);
+    if (target === source) status(String(e), true);
   } finally {
     pending.delete(anchor);
     if (!pending.size) get("upload").removeAttribute("disabled");
@@ -299,7 +326,7 @@ async function uploadAll() {
   const names = new Set(Array.from(localImages(), (image) => image.name));
   if (!names.size) return status("没有需要上传的本地图片");
   if (!file) return status("请先保存文档", true);
-  const target = view,
+  const target = source,
     path = file;
   const uploaded = new Map<string, string>(),
     failed: string[] = [];
@@ -318,7 +345,7 @@ async function uploadAll() {
       } catch (e) {
         failed.push(name + " · " + String(e));
       }
-      if (target !== view) return;
+      if (target !== source) return;
       if (path !== file) return status("文档路径已更改，已停止上传", true);
     }
     // Read fresh syntax ranges so edits made during upload are preserved.
@@ -350,16 +377,19 @@ async function run(action: string, path?: string) {
   }
   if (busy) return;
   busy = true;
+  const leaving = ["entry", "open", "new", "startup", "close"].includes(action);
+  if (leaving) view.dom.inert = true;
   try {
-    if (action === "entry" && (await discard())) {
+    if (leaving && action !== "startup" && !(await discard())) return;
+    if (action === "entry") {
       load(await invoke<Note>("open_entry", { path }));
       await watch();
     }
-    if (action === "new" && (await discard())) {
+    if (action === "new") {
       await invoke("new_note");
       load();
     }
-    if (action === "startup" || (action === "open" && (await discard()))) {
+    if (action === "startup" || action === "open") {
       const note = await invoke<Note | null>("open_note", {
         startup: action === "startup",
       });
@@ -370,19 +400,20 @@ async function run(action: string, path?: string) {
     }
     if (action === "restore") {
       const local = source.text;
-      const disk = await invoke<string>("read_current");
+      const disk = await invoke<string | null>("read_current");
       reconcile(disk, local === source.text && !view.composing);
     }
-    if (action === "save" && conflict !== undefined) {
+    if (action === "save" && typeof conflict === "string") {
       return status("文件有冲突，请选择恢复或保存", true);
     }
     if (action === "as" || action === "save" || action === "overwrite") {
       const text = source.text;
-      const result = await invoke<string | { disk: string } | null>(
+      const result = await invoke<string | { disk: string | null } | null>(
         "save_note",
         {
           text,
-          expected: action === "overwrite" ? conflict : saved,
+          expected:
+            action === "overwrite" || conflict === null ? conflict : saved,
           saveAs: action === "as",
         },
       );
@@ -398,7 +429,7 @@ async function run(action: string, path?: string) {
         }
       } else if (result) {
         reconcile(result.disk);
-        if (conflict !== undefined)
+        if (typeof conflict === "string")
           status("磁盘版本已更新，请确认是否覆盖", true);
       }
     }
@@ -406,7 +437,7 @@ async function run(action: string, path?: string) {
     if (action === "undo") undo(view);
     if (action === "redo") redo(view);
     if (action === "find") openSearchPanel(view);
-    if (action === "close" && (await discard())) {
+    if (action === "close") {
       rendering.destroy();
       await getCurrentWindow().destroy();
     }
@@ -414,13 +445,17 @@ async function run(action: string, path?: string) {
     status(String(e), true);
   } finally {
     busy = false;
+    if (leaving && view.dom.inert) {
+      view.dom.inert = false;
+      view.focus();
+    }
   }
 }
 for (const button of document.querySelectorAll<HTMLButtonElement>(
-  "header button:not([popovertarget]), #conflict button",
+  "header button:not([popovertarget]), #conflict button, #missing button",
 )) {
   button.onmousedown = (e) => e.preventDefault();
-  button.onclick = () => void run(button.id);
+  button.onclick = () => void run(button.dataset.action ?? button.id);
 }
 document.addEventListener(
   "keydown",

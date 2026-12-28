@@ -44,10 +44,24 @@ fn read(path: PathBuf) -> io::Result<Note> {
 #[serde(untagged)]
 enum SaveResult {
     Saved(PathBuf),
-    Conflict { disk: String },
+    Conflict { disk: Option<String> },
 }
 
-fn write(path: &Path, text: &str, expected: Option<&str>) -> io::Result<SaveResult> {
+fn disk_text(path: &Path) -> io::Result<Option<String>> {
+    match fs::read_to_string(path) {
+        Ok(text) => Ok(Some(text)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+enum Target<'a> {
+    SaveAs,
+    Update(&'a str),
+    Recreate,
+}
+
+fn write(path: &Path, text: &str, target: Target<'_>) -> io::Result<SaveResult> {
     let mut temp = tempfile::NamedTempFile::new_in(path.parent().unwrap_or(Path::new(".")))?;
     if let Ok(meta) = fs::metadata(path) {
         if meta.permissions().readonly() {
@@ -58,13 +72,25 @@ fn write(path: &Path, text: &str, expected: Option<&str>) -> io::Result<SaveResu
     temp.write_all(text.as_bytes())?;
     temp.as_file().sync_all()?;
     // A save shortcut may beat the file-system notification.
-    if let Some(expected) = expected {
-        let disk = fs::read_to_string(path)?;
-        if disk != expected && disk != text {
+    if let Target::Update(expected) = target {
+        let disk = disk_text(path)?;
+        if disk.as_deref() != Some(expected) && disk.as_deref() != Some(text) {
             return Ok(SaveResult::Conflict { disk });
         }
     }
-    temp.persist(path).map_err(|e| e.error)?;
+    if matches!(target, Target::Recreate) {
+        // A different program may have created a replacement since deletion.
+        if let Err(e) = temp.persist_noclobber(path) {
+            if e.error.kind() == io::ErrorKind::AlreadyExists {
+                return Ok(SaveResult::Conflict {
+                    disk: disk_text(path)?,
+                });
+            }
+            return Err(e.error);
+        }
+    } else {
+        temp.persist(path).map_err(|e| e.error)?;
+    }
     Ok(SaveResult::Saved(path.to_owned()))
 }
 
@@ -103,9 +129,9 @@ fn watch_note(
 }
 
 #[tauri::command]
-async fn read_current(current: State<'_, Current>) -> Result<String, String> {
+async fn read_current(current: State<'_, Current>) -> Result<Option<String>, String> {
     let path = current.0.lock().unwrap().file.clone().ok_or("未打开文档")?;
-    fs::read_to_string(path).map_err(|e| format!("无法重载文档 · {e}"))
+    disk_text(&path).map_err(|e| format!("无法重载文档 · {e}"))
 }
 
 #[tauri::command]
@@ -143,7 +169,7 @@ async fn save_note(
     app: AppHandle,
     current: State<'_, Current>,
     text: String,
-    expected: String,
+    expected: Option<String>,
     save_as: bool,
 ) -> Result<Option<SaveResult>, String> {
     let old = current.0.lock().unwrap().file.clone();
@@ -171,8 +197,12 @@ async fn save_note(
     } else {
         old.clone().unwrap()
     };
-    let expected = (old.as_ref() == Some(&path)).then_some(expected.as_str());
-    let result = write(&path, &text, expected).map_err(|e| e.to_string())?;
+    let target = if old.as_ref() != Some(&path) {
+        Target::SaveAs
+    } else {
+        expected.as_deref().map_or(Target::Recreate, Target::Update)
+    };
+    let result = write(&path, &text, target).map_err(|e| e.to_string())?;
     if let SaveResult::Saved(path) = &result {
         current.opened(path);
     }
@@ -240,13 +270,32 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("笔记 空格.md");
         let source = "\u{feff}# 研究  \r\n\n未知块\r\n";
-        write(&path, source, None).unwrap();
+        write(&path, source, Target::SaveAs).unwrap();
         assert_eq!(read(path.clone()).unwrap().text, source);
-        write(&path, "正文", Some(source)).unwrap();
+        write(&path, "正文", Target::Update(source)).unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), "正文");
-        assert!(write(root.path(), "无法覆盖目录", None).is_err());
-        assert!(write(&root.path().join("缺失/test.md"), "正文", None).is_err());
+        assert!(write(root.path(), "无法覆盖目录", Target::SaveAs).is_err());
+        assert!(write(&root.path().join("缺失/test.md"), "正文", Target::SaveAs).is_err());
         assert!(resolve_image(&path, "笔记 空格.md").is_err());
+    }
+
+    #[test]
+    fn recreate_only_while_missing() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("笔记.md");
+        assert_eq!(
+            write(&path, "正文", Target::Update("正文")).unwrap(),
+            SaveResult::Conflict { disk: None }
+        );
+        assert!(!path.exists());
+        write(&path, "正文", Target::Recreate).unwrap();
+        assert_eq!(
+            write(&path, "另一份", Target::Recreate).unwrap(),
+            SaveResult::Conflict {
+                disk: Some("正文".into())
+            }
+        );
+        assert_eq!(fs::read_to_string(&path).unwrap(), "正文");
     }
 
     #[test]
@@ -255,13 +304,13 @@ mod tests {
         let path = root.path().join("笔记.md");
         fs::write(&path, "外部").unwrap();
         assert_eq!(
-            write(&path, "本地", Some("原文")).unwrap(),
+            write(&path, "本地", Target::Update("原文")).unwrap(),
             SaveResult::Conflict {
-                disk: "外部".into()
+                disk: Some("外部".into())
             }
         );
         assert_eq!(fs::read_to_string(&path).unwrap(), "外部");
-        write(&path, "本地", Some("外部")).unwrap();
+        write(&path, "本地", Target::Update("外部")).unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), "本地");
     }
 }

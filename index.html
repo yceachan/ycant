@@ -45,6 +45,12 @@
       <button id="restore" title="重新读取磁盘上的最新内容">恢复</button>
       <button id="overwrite" title="用当前内容覆盖磁盘版本">保存</button>
     </div>
+    <div id="missing" role="alert" hidden>
+      <span>原文件已删除，当前内容仍在编辑器中。</span>
+      <button id="recreate" data-action="save">重新创建</button>
+      <button id="save-copy" data-action="as">另存为</button>
+      <button id="close">关闭</button>
+    </div>
     <div id="workspace">
       <aside id="panel" aria-label="导航">
         <div

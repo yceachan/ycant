@@ -106,21 +106,6 @@ export function writingKeys(tree: () => Tree, plain: () => boolean) {
           });
           return true;
         }
-        if (fence && opening?.number !== line.number) {
-          const deeper = action === "Tab";
-          const count = Math.min(2, body.search(/\S|$/));
-          const changes = view.state.changes(
-            deeper
-              ? { from: start, insert: "  " }
-              : { from: start, to: start + count },
-          );
-          view.dispatch({
-            changes,
-            selection: EditorSelection.cursor(changes.mapPos(pos, 1)),
-            userEvent: "input.indent",
-          });
-          return true;
-        }
       }
       if (
         action === "Enter" &&

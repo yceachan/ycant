@@ -47,6 +47,12 @@ for i in range(2):
             keys('x')
             keys('Control_L','s')
             time.sleep(.6)
+        else:
+            path.unlink()
+            time.sleep(.5)
+            keys('Control_L','End')
+            keys('Control_L','s')
+            time.sleep(.6)
         assert path.read_bytes()==external+b'x',path.read_bytes()[-35:]
         print('WebKitGTK write/reopen pass',i,flush=True)
     finally:

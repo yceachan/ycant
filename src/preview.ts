@@ -210,6 +210,8 @@ class Diagram extends WidgetType {
 
 export function preview() {
   let links: Map<number, Destination>;
+  // Several references can share one definition. Remember which one was clicked.
+  let editingReference: number | undefined;
   const diagrams = new Map<number, Diagram>();
   let tokens = new Map<string, ReturnType<typeof highlight>>();
   let header = "";
@@ -225,6 +227,19 @@ export function preview() {
         header.replace(/[^\n]/g, " ") + input.slice(header.length),
       );
       links = destinations(tree, doc);
+    }
+    if (editingReference !== undefined && tr) {
+      editingReference = tr.changes.mapPos(editingReference);
+      const url = links.get(editingReference)?.url;
+      const range = state.selection.main;
+      if (
+        plain ||
+        tr.isUserEvent("reload") ||
+        !url ||
+        range.from < url.from ||
+        range.to > url.to
+      )
+        editingReference = undefined;
     }
     const dec: Range<Decoration>[] = [];
     let tooltip: Tooltip | null = null;
@@ -587,6 +602,7 @@ export function preview() {
           el.dataset.start ? Number(el.dataset.start) : view.posAtDOM(el),
         );
         if (!link) return false;
+        editingReference = link.from;
         event.preventDefault();
         view.dispatch({
           selection: { anchor: link.url.from, head: link.url.to },
@@ -606,8 +622,7 @@ export function preview() {
             if (
               range.from >= url.from &&
               range.to <= url.to &&
-              url.from > from &&
-              url.to < to
+              (editingReference === from || (url.from > from && url.to < to))
             ) {
               enter(view, to);
               return true;

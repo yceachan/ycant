@@ -1,5 +1,10 @@
 import { WidgetType, Decoration, EditorView, keymap } from "@codemirror/view";
-import { EditorState, type Range, type Text } from "@codemirror/state";
+import {
+  EditorState,
+  type EditorSelection,
+  type Range,
+  type Text,
+} from "@codemirror/state";
 import type { SyntaxNode, Tree } from "@lezer/common";
 import { Copy, Check, createElement } from "lucide";
 import { common, createLowlight } from "lowlight";
@@ -18,15 +23,52 @@ function fenceAt(tree: Tree, doc: Text, pos: number) {
   const last = close
     ? doc.lineAt(close.from).number - 1
     : doc.lineAt(node.to).number;
-  if (last <= open.number) return { node, from: open.to, to: open.to };
+  const prefix = /^(?:[ \t]*> ?)+/.exec(open.text)?.[0] ?? "";
+  if (last <= open.number)
+    return { node, from: open.to, to: open.to, prefix, empty: true };
   const to = close ? doc.line(last).to : node.to;
   const from = node.getChild("CodeText")?.from ?? to;
-  return { node, from, to };
+  return { node, from, to, prefix, empty: false };
 }
 
 export function codeSelection(tree: () => Tree, plain: () => boolean) {
+  let emptyBody: EditorSelection | undefined;
+  function indent(view: EditorView, deeper: boolean) {
+    const { doc, selection } = view.state;
+    if (plain() || view.composing || selection.ranges.length !== 1)
+      return false;
+    const { from, to } = selection.main;
+    const fence = fenceAt(tree(), doc, from);
+    if (!fence?.prefix || fence.empty || from < fence.from || to > fence.to)
+      return false;
+    const changes = [];
+    const last = doc.lineAt(to);
+    for (let n = doc.lineAt(from).number; n <= last.number; n++) {
+      const line = doc.line(n);
+      if (to !== from && line.from === to) break;
+      if (!line.text.startsWith(fence.prefix)) continue;
+      const start = line.from + fence.prefix.length;
+      const body = line.text.slice(fence.prefix.length);
+      if (!body && !selection.main.empty) continue;
+      if (deeper) changes.push({ from: start, insert: "  " });
+      else
+        changes.push({
+          from: start,
+          to: start + Math.min(2, body.search(/\S|$/)),
+        });
+    }
+    const change = view.state.changes(changes);
+    view.dispatch({
+      changes: change,
+      selection: selection.map(change, 1),
+      userEvent: "input.indent",
+    });
+    return true;
+  }
   return [
     keymap.of([
+      { key: "Tab", run: (view) => indent(view, true) },
+      { key: "Shift-Tab", run: (view) => indent(view, false) },
       {
         key: "Mod-a",
         run(view) {
@@ -41,11 +83,36 @@ export function codeSelection(tree: () => Tree, plain: () => boolean) {
             selection: { anchor: fence.from, head: fence.to },
             userEvent: "select",
           });
+          emptyBody = fence.empty ? view.state.selection : undefined;
           return true;
         },
       },
     ]),
+    EditorView.clipboardInputFilter.of((text, state) => {
+      if (plain() || !/[\r\n]/.test(text)) return text;
+      const { from, to } = state.selection.main;
+      const fence = fenceAt(tree(), state.doc, from);
+      if (!fence?.prefix || from < fence.from || to > fence.to) return text;
+      return text.replace(/\r\n?|\n/g, "\n" + fence.prefix);
+    }),
     EditorState.transactionFilter.of((tr) => {
+      // Selecting a zero-line body must not itself dirty the document.
+      if (
+        tr.startState.selection === emptyBody &&
+        tr.docChanged &&
+        tr.isUserEvent("input")
+      ) {
+        const pos = emptyBody.main.head;
+        const fence = fenceAt(tree(), tr.startState.doc, pos);
+        if (fence?.empty)
+          return [
+            tr,
+            {
+              sequential: true,
+              changes: { from: pos, insert: "\n" + fence.prefix },
+            },
+          ];
+      }
       if (
         !tr.isUserEvent("select.pointer") ||
         !tr.selection ||
