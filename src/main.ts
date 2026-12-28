@@ -1,11 +1,6 @@
 import { EditorState } from "@codemirror/state";
 import { closeBrackets, closeBracketsKeymap } from "@codemirror/autocomplete";
-import {
-  EditorView,
-  keymap,
-  placeholder,
-  drawSelection,
-} from "@codemirror/view";
+import { EditorView, keymap, placeholder } from "@codemirror/view";
 import {
   defaultKeymap,
   history,
@@ -84,7 +79,7 @@ function load(note: Note = { path: "", text: "" }) {
         history(),
         closeBrackets(),
         search({ top: true }),
-        drawSelection(),
+        rendering.codeSelection,
         placeholder("开始写作…"),
         EditorView.lineWrapping,
         keymap.of([

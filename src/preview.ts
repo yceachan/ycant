@@ -15,7 +15,7 @@ import {
   type Transaction,
 } from "@codemirror/state";
 import { frontMatter, markdown, outline, writingKeys } from "./markdown";
-import { CopyCode, highlight, codeRanges } from "./code";
+import { CopyCode, highlight, codeRanges, codeSelection } from "./code";
 import { destinations, localImage, type Destination } from "./links";
 import type { Tree } from "@lezer/common";
 import { mount } from "pele-elk-enhance";
@@ -284,10 +284,10 @@ export function preview() {
       for (const span of highlighted(header, "yaml")) dec.push(span);
     }
     const alerts = new Map<number, string>();
-    const quoteMark = (from: number, to: number) => {
+    const quoteMark = (from: number, to: number, inCode = false) => {
       const row = doc.lineAt(from);
       const start = text(row.from, from).trim() ? from : row.from;
-      if (!selected(start, to))
+      if ((inCode && !state.selection.main.empty) || !selected(start, to))
         hide(start, to + Number(text(to, to + 1) === " "));
     };
     tree.iterate({
@@ -326,7 +326,7 @@ export function preview() {
             for (const range of codeRanges(parts, spans)) dec.push(range);
             if (!plain) {
               for (const q of node.getChildren("QuoteMark"))
-                quoteMark(q.from, q.to);
+                quoteMark(q.from, q.to, true);
               const start = doc.lineAt(from),
                 end = doc.lineAt(to);
               for (let i = start.number; i <= end.number; i++) {
@@ -354,7 +354,7 @@ export function preview() {
           }
           if (active && !plain) {
             for (const q of node.getChildren("QuoteMark"))
-              quoteMark(q.from, q.to);
+              quoteMark(q.from, q.to, true);
             for (
               let i = doc.lineAt(from).number;
               i <= doc.lineAt(to).number;
@@ -571,6 +571,10 @@ export function preview() {
   });
   return {
     field,
+    codeSelection: codeSelection(
+      () => tree,
+      () => plain,
+    ),
     links: () => links.values(),
     editLinks: EditorView.domEventHandlers({
       mousedown(event, view) {

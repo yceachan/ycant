@@ -308,12 +308,9 @@ main,
 .cm-line:has(> br:only-child):not(.editing, .code-line) {
   line-height: 1.05;
 }
-.cm-editor .cm-cursor {
-  border-left: 2px solid var(--accent);
-}
-.cm-editor .cm-selectionBackground,
-.cm-editor.cm-focused .cm-selectionBackground {
-  background: #eddbd1;
+.cm-editor .cm-content::selection,
+.cm-editor .cm-content ::selection {
+  background: #ecc9b4;
 }
 .cm-editor .heading {
   font-size: 1.05em;

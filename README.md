@@ -22,7 +22,7 @@
 - 行首输入 `-` 和空格开始列表。Enter 续项，Tab 将当前项及子项缩进到上一项下，Shift+Tab 提升一级。空项回车逐级退出。
 - 输入左括号会自动补齐右括号，选中文字再输入左括号可以包住选区。光标在空括号中间时，按 Backspace 成对删除。
 - 行内输入 `$\frac{1}{2}$`，浮窗会随输入预览分数或提示错误。移开光标后，正文显示排版结果，错误以黄底红字标出，点击即可修改。独立一行输入 `$$ \frac{1}{2} $$` 显示居中公式。单独输入 `$$` 再回车会补齐结束标记，光标停在中间行。
-- 在代码围栏首行写语言名，例如 `c`、`rust` 或 `js`。编辑时保留语法高亮，右上角按钮复制代码正文。未知语言按纯文本显示。
+- 在代码围栏首行写语言名，例如 `c`、`rust` 或 `js`。编辑时保留语法高亮，右上角按钮复制代码正文。未知语言按纯文本显示。在代码块或 Mermaid 源码内按 Ctrl+A 选中块内正文，保留围栏和语言名。从代码正文开始拖选时，选区停在块内。要选中整篇笔记，先把光标移到块外。
 - 文件开头用 `---` 包围的 YAML 属性单独高亮，正文中独立成段的 `---` 显示为分隔线。
 - 在 `> [!NOTE]` 等提示块内按 Enter 会延续引用前缀和当前缩进。编辑其中的围栏代码时，Tab 和 Shift+Tab 调整代码缩进。复制按钮保留代码自身的缩进和空行，去掉外层引用标记。
 - 宽 Mermaid 图默认适应正文宽度。移入图表后点「原寸」可按自然尺寸横向滚动，点「全图」恢复适配。窄屏下缩放按钮常驻。
@@ -69,6 +69,6 @@ just uninstall              # 卸载本机版本
 - [main.ts](src/main.ts) 管理文档和编辑命令，[document.ts](src/document.ts) 按编辑事务保留原文换行。
 - [navigation.ts](src/navigation.ts) 展示文件与大纲。[markdown.ts](src/markdown.ts) 解析公式、提取标题并处理列表和引用按键，[links.ts](src/links.ts) 定位图片和链接地址，[preview.ts](src/preview.ts) 管理排版和图表实例，[code.ts](src/code.ts) 将高亮结果映射回原文。
 - [Rust 后端](src-tauri/src/main.rs) 负责对话框、读写与本地图片。[workspace.rs](src-tauri/src/workspace.rs) 限制目录访问范围，[picgo.rs](src-tauri/src/picgo.rs) 调用上传命令。
-- [引擎构建包](vendor/) 来自 pele-elk-enhance 0.1.2 的提交 `5d9c3e9bdfc09025022b0d29ad19c9b5f8c1665c`。依赖及完整性由 package-lock.json 锁定，构建无需另行检出引擎。
+- [引擎构建包](vendor/) 来自 pele-elk-enhance 0.1.3 的提交 `2ec6dff3ee6f871d0e4b4eebe64fb242c4bf42b8`。依赖及完整性由 package-lock.json 锁定，构建无需另行检出引擎。
 
 代码采用 [MIT](LICENSE)。引擎内 ELK Worker 的 EPL-2.0 及来源见安装资源目录内的 licenses/NOTICE、licenses/ELK-LICENSE.md。

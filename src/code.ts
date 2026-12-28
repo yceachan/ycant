@@ -1,10 +1,80 @@
-import { WidgetType, Decoration } from "@codemirror/view";
-import type { Range } from "@codemirror/state";
-import type { SyntaxNode } from "@lezer/common";
+import { WidgetType, Decoration, EditorView, keymap } from "@codemirror/view";
+import { EditorState, type Range, type Text } from "@codemirror/state";
+import type { SyntaxNode, Tree } from "@lezer/common";
 import { Copy, Check, createElement } from "lucide";
 import { common, createLowlight } from "lowlight";
 
 const lowlight = createLowlight(common);
+
+function fenceAt(tree: Tree, doc: Text, pos: number) {
+  let node: SyntaxNode | null = tree.resolveInner(
+    pos,
+    pos < doc.length && pos === doc.lineAt(pos).from ? 1 : -1,
+  );
+  while (node && node.name !== "FencedCode") node = node.parent;
+  if (!node) return;
+  const open = doc.lineAt(node.from);
+  const close = node.getChildren("CodeMark")[1];
+  const last = close
+    ? doc.lineAt(close.from).number - 1
+    : doc.lineAt(node.to).number;
+  if (last <= open.number) return { node, from: open.to, to: open.to };
+  const to = close ? doc.line(last).to : node.to;
+  const from = node.getChild("CodeText")?.from ?? to;
+  return { node, from, to };
+}
+
+export function codeSelection(tree: () => Tree, plain: () => boolean) {
+  return [
+    keymap.of([
+      {
+        key: "Mod-a",
+        run(view) {
+          const {
+            doc,
+            selection: { main },
+          } = view.state;
+          const fence = fenceAt(tree(), doc, main.head);
+          if (!fence || main.from < fence.node.from || main.to > fence.node.to)
+            return false;
+          view.dispatch({
+            selection: { anchor: fence.from, head: fence.to },
+            userEvent: "select",
+          });
+          return true;
+        },
+      },
+    ]),
+    EditorState.transactionFilter.of((tr) => {
+      if (
+        !tr.isUserEvent("select.pointer") ||
+        !tr.selection ||
+        tr.selection.main.empty
+      )
+        return tr;
+      const { anchor, head } = tr.selection.main;
+      const fence = fenceAt(tree(), tr.startState.doc, anchor);
+      if (!fence || anchor < fence.from || anchor > fence.to) return tr;
+      const end = Math.max(fence.from, Math.min(head, fence.to));
+      return end === head ? tr : [tr, { selection: { anchor, head: end } }];
+    }),
+    EditorView.clipboardOutputFilter.of((text, state) => {
+      const { from, to } = state.selection.main;
+      if (plain() || from === to) return text;
+      const fence = fenceAt(tree(), state.doc, from);
+      if (!fence || from < fence.from || to > fence.to) return text;
+      // Skip quote prefixes between disjoint CodeText spans.
+      return fence.node
+        .getChildren("CodeText")
+        .filter((part) => part.to > from && part.from < to)
+        .map((part) =>
+          state.sliceDoc(Math.max(from, part.from), Math.min(to, part.to)),
+        )
+        .join("");
+    }),
+  ];
+}
+
 export function highlight(code: string, language: string) {
   const tokens: Range<Decoration>[] = [];
   if (!language || !lowlight.registered(language)) return tokens;

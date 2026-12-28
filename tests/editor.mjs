@@ -100,6 +100,10 @@ try {
   const wait = (selector) => page.waitForSelector(selector);
   const key = (k) => page.keyboard.press(k);
   const click = (id) => page.locator("#" + id).click();
+  async function copySelection() {
+    await key("Control+c");
+    return page.evaluate(() => navigator.clipboard.readText());
+  }
   await wait("[data-node=two]");
   await wait(".katex");
   await wait("table");
@@ -507,6 +511,9 @@ try {
   await page.locator(".alert .copy").click();
   await wait(".copy:has-text('已复制')");
   assert.equal(await page.evaluate(() => navigator.clipboard.readText()), rust);
+  await page.locator(".alert .hljs-keyword").first().click();
+  await key("Control+a");
+  assert.equal(await copySelection(), rust);
   console.log(
     "Direct URL editing, local image uploads, resize and nested Rust input passed",
   );
@@ -638,6 +645,64 @@ try {
   assert.match(await page.locator("#count").innerText(), /第 11 行/);
   console.log(
     "Front matter, quoted fences, alerts, rules, narrow diagrams and outline folding passed",
+  );
+  await click("new");
+  const body = "first line\n\n  last line";
+  const sequence =
+    "sequenceDiagram\n  autonumber\n  A->>B: hello\n  Note over B: received";
+  const sample = [
+    "上文",
+    "",
+    "```text",
+    body,
+    "```",
+    "",
+    "下文",
+    "",
+    "```mermaid",
+    sequence,
+    "```",
+    "",
+    "末尾",
+  ].join("\n");
+  await page.keyboard.insertText(sample);
+  await wait(".pele-sequence .pele-actor");
+  const stroke = await page
+    .locator(".pele-lifeline")
+    .first()
+    .evaluate((e) => getComputedStyle(e).stroke);
+  assert.notEqual(stroke, "none");
+  const start = await page.locator(".code-line").nth(1).boundingBox();
+  const outside = await page
+    .locator(".cm-line")
+    .filter({ hasText: "下文" })
+    .boundingBox();
+  await page.mouse.move(start.x + 18, start.y + start.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(outside.x + 30, outside.y + outside.height / 2, {
+    steps: 6,
+  });
+  await page.mouse.up();
+  assert.equal(await copySelection(), body);
+  await page.locator(".code-line").nth(3).click();
+  await key("Control+a");
+  await key("Control+a");
+  assert.equal(await copySelection(), body);
+  await page.keyboard.insertText("replacement");
+  await click("save");
+  assert.equal(
+    await page.evaluate(() => saved),
+    sample.replace(body, "replacement"),
+  );
+  await page.locator(".pele-actor").first().click();
+  await wait(".editing");
+  await key("Control+a");
+  assert.equal(await copySelection(), sequence);
+  await page.locator(".cm-line").filter({ hasText: "上文" }).click();
+  await key("Control+a");
+  assert.equal(await copySelection(), sample.replace(body, "replacement"));
+  console.log(
+    "Code drag boundaries, local select-all and mounted sequence colors passed",
   );
   assert.deepEqual(errors, []);
   console.log(
