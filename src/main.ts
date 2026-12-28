@@ -1,4 +1,4 @@
-import { EditorState } from "@codemirror/state";
+import { EditorState, Transaction } from "@codemirror/state";
 import { closeBrackets, closeBracketsKeymap } from "@codemirror/autocomplete";
 import { EditorView, keymap, placeholder } from "@codemirror/view";
 import {
@@ -11,7 +11,7 @@ import {
 } from "@codemirror/commands";
 import { openSearchPanel, search, searchKeymap } from "@codemirror/search";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { invoke, isTauri } from "@tauri-apps/api/core";
+import { Channel, invoke, isTauri } from "@tauri-apps/api/core";
 import { ask } from "@tauri-apps/plugin-dialog";
 import { navigation } from "./navigation";
 import { frontMatter } from "./markdown";
@@ -44,6 +44,81 @@ const nav = navigation(
 const pending = new Set<{ pos: number }>();
 let uploadingAll = false;
 const dirty = () => source.text !== saved;
+let conflict: string | undefined;
+let timer: number;
+
+function setConflict(disk?: string) {
+  conflict = disk;
+  get("conflict").hidden = disk === undefined;
+}
+
+function reconcile(disk: string, restore = false) {
+  if (!restore && disk === saved) {
+    if (conflict !== undefined) {
+      setConflict();
+      status();
+    }
+    return;
+  }
+  if (!restore && dirty() && disk !== source.text) {
+    setConflict(disk);
+    return;
+  }
+  setConflict();
+  saved = disk;
+  source = new Source(disk);
+  // Replace only the changed range so CodeMirror can map the cursor and scroll.
+  const before = view.state.doc.toString(),
+    after = source.initial;
+  let from = 0,
+    to = before.length,
+    end = after.length;
+  while (from < to && from < end && before[from] === after[from]) from++;
+  while (to > from && end > from && before[to - 1] === after[end - 1]) {
+    to--;
+    end--;
+  }
+  if (from !== to || from !== end)
+    view.dispatch({
+      changes: { from, to, insert: after.slice(from, end) },
+      userEvent: "reload",
+      annotations: Transaction.addToHistory.of(false),
+      effects: view.scrollSnapshot(),
+    });
+  status("已同步磁盘版本");
+}
+
+function queueRefresh() {
+  window.clearTimeout(timer);
+  const path = file;
+  const id = window.setTimeout(async () => {
+    if (!path || path !== file) return;
+    if (busy || view.composing) return queueRefresh();
+    const baseline = saved;
+    try {
+      const disk = await invoke<string>("read_current");
+      if (id !== timer || path !== file) return;
+      if (busy || view.composing || baseline !== saved) return queueRefresh();
+      reconcile(disk);
+    } catch (e) {
+      if (id === timer && path === file) status(String(e), true);
+    }
+  }, 70);
+  timer = id;
+}
+
+async function watch() {
+  const path = file;
+  const onChange = new Channel<string | null>((error) => {
+    if (path !== file) return;
+    if (error) status("监听文档失败 · " + error, true);
+    else queueRefresh();
+  });
+  await invoke("watch_note", { onChange });
+  // Cover writes between opening the file and subscribing to its directory.
+  queueRefresh();
+}
+
 function status(message = "", failed = false) {
   const title = file.split(/[\\/]/).at(-1) || "未命名";
   document.title = (dirty() ? "● " : "") + title + " — ycant";
@@ -58,6 +133,7 @@ function status(message = "", failed = false) {
     "第 " + line.number + " 行   ·   " + doc.length + " 字符";
 }
 function load(note: Note = { path: "", text: "" }) {
+  setConflict();
   rendering?.destroy();
   view?.destroy();
   file = note.path;
@@ -112,8 +188,14 @@ function load(note: Note = { path: "", text: "" }) {
           },
         }),
         EditorView.updateListener.of((update) => {
-          for (const tr of update.transactions) source.update(tr);
+          for (const tr of update.transactions)
+            if (!tr.isUserEvent("reload")) source.update(tr);
           if (update.docChanged) {
+            if (
+              conflict !== undefined &&
+              (!dirty() || source.text === conflict)
+            )
+              queueRefresh();
             for (const anchor of pending)
               anchor.pos = update.changes.mapPos(anchor.pos, 1);
             nav.update(
@@ -271,6 +353,7 @@ async function run(action: string, path?: string) {
   try {
     if (action === "entry" && (await discard())) {
       load(await invoke<Note>("open_entry", { path }));
+      await watch();
     }
     if (action === "new" && (await discard())) {
       await invoke("new_note");
@@ -280,19 +363,43 @@ async function run(action: string, path?: string) {
       const note = await invoke<Note | null>("open_note", {
         startup: action === "startup",
       });
-      if (note) load(note);
+      if (note) {
+        load(note);
+        await watch();
+      }
     }
-    if (action === "as" || action === "save") {
+    if (action === "restore") {
+      const local = source.text;
+      const disk = await invoke<string>("read_current");
+      reconcile(disk, local === source.text && !view.composing);
+    }
+    if (action === "save" && conflict !== undefined) {
+      return status("文件有冲突，请选择恢复或保存", true);
+    }
+    if (action === "as" || action === "save" || action === "overwrite") {
       const text = source.text;
-      const path = await invoke<string | null>("save_note", {
-        text,
-        saveAs: action === "as",
-      });
-      if (path) {
-        if (file !== path) nav.current(path);
-        file = path;
+      const result = await invoke<string | { disk: string } | null>(
+        "save_note",
+        {
+          text,
+          expected: action === "overwrite" ? conflict : saved,
+          saveAs: action === "as",
+        },
+      );
+      if (typeof result === "string") {
+        const moved = file !== result;
+        file = result;
         saved = text;
+        setConflict();
         status();
+        if (moved) {
+          nav.current(file);
+          await watch();
+        }
+      } else if (result) {
+        reconcile(result.disk);
+        if (conflict !== undefined)
+          status("磁盘版本已更新，请确认是否覆盖", true);
       }
     }
     if (action === "mode") mode();
@@ -310,7 +417,7 @@ async function run(action: string, path?: string) {
   }
 }
 for (const button of document.querySelectorAll<HTMLButtonElement>(
-  "header button:not([popovertarget])",
+  "header button:not([popovertarget]), #conflict button",
 )) {
   button.onmousedown = (e) => e.preventDefault();
   button.onclick = () => void run(button.id);

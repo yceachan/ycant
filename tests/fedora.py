@@ -25,6 +25,7 @@ path = Path('中文 目录/写作.md').absolute()
 path.parent.mkdir(exist_ok=True)
 original = Path('tests/note.md').read_bytes()
 path.write_bytes(original)
+external = original + b'\nexternal'
 for i in range(2):
     app = subprocess.Popen([sys.argv[1], str(path)])
     try:
@@ -38,11 +39,15 @@ for i in range(2):
         else:
             raise RuntimeError('no feedback and ordinary nodes visible on the installed desktop')
         if not i:
+            other = path.with_suffix('.tmp')
+            other.write_bytes(external)
+            other.replace(path)
+            time.sleep(1)
             keys('Control_L','End')
             keys('x')
             keys('Control_L','s')
             time.sleep(.6)
-        assert path.read_bytes()==original+b'x',path.read_bytes()[-35:]
+        assert path.read_bytes()==external+b'x',path.read_bytes()[-35:]
         print('WebKitGTK write/reopen pass',i,flush=True)
     finally:
         app.terminate()

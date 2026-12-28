@@ -42,11 +42,23 @@ try {
     window.original = text;
     window.saved = text;
     window.__TAURI_INTERNALS__ = {
+      transformCallback: () => 1,
       invoke: async (command, args) => {
+        if (command === "watch_note") {
+          window.notifyChange = args.onChange.onmessage;
+          return;
+        }
+        if (command === "read_current") return window.saved;
         if (command === "open_note")
           return { path: "中文 目录/测试.md", text: window.saved };
         if (command === "save_note") {
           if (window.fail) throw Error("磁盘只读");
+          if (
+            !args.saveAs &&
+            args.expected !== window.saved &&
+            window.notifyChange
+          )
+            return { disk: window.saved };
           window.saved = args.text;
           return args.saveAs ? "另存.md" : "测试.md";
         }
@@ -70,8 +82,10 @@ try {
                 path: "/notes",
                 entries: [{ path: "/notes/sub", name: "sub", directory: true }],
               };
-        if (command === "open_entry")
-          return { path: args.path, text: "已打开" };
+        if (command === "open_entry") {
+          window.saved = "已打开";
+          return { path: args.path, text: window.saved };
+        }
         if (command === "upload_local_image") {
           (window.uploads ??= []).push(args.name);
           if (args.name === "lost.png") throw Error("图片不存在");
@@ -82,7 +96,10 @@ try {
           if (window.badUpload) throw Error("上传失败");
           return "https://images.example/a(b).png";
         }
-        if (command === "new_note") return;
+        if (command === "new_note") {
+          window.notifyChange = undefined;
+          return;
+        }
         throw Error(command);
       },
     };
@@ -704,6 +721,43 @@ try {
   console.log(
     "Code drag boundaries, local select-all and mounted sequence colors passed",
   );
+  const changeDisk = (text) =>
+    page.evaluate((value) => {
+      window.saved = value;
+      window.notifyChange(null);
+    }, text);
+  await click("mode");
+  await changeDisk("\ufeff# 外部修改\r\n正文");
+  await wait(".outline-label:has-text('外部修改')");
+  assert.equal(
+    await page.locator("#mode").getAttribute("aria-pressed"),
+    "true",
+  );
+  assert.doesNotMatch(await page.title(), /●/);
+  await key("Control+End");
+  await page.keyboard.insertText("本地");
+  await changeDisk("外部写入");
+  await wait("#conflict");
+  await key("Control+s");
+  assert.equal(await page.evaluate(() => saved), "外部写入");
+  await wait(".cm-line:has-text('正文本地')");
+  await click("overwrite");
+  assert.equal(
+    await page.evaluate(() => saved),
+    "\ufeff# 外部修改\r\n正文本地",
+  );
+  assert.equal(await page.locator("#conflict").isVisible(), false);
+  await page.keyboard.insertText("继续修改");
+  // Ctrl+S can arrive before the OS sends a change event.
+  await page.evaluate(() => (window.saved = "第二次外部写入"));
+  await key("Control+s");
+  await wait("#conflict");
+  await page.evaluate(() => (window.saved = "最新版本"));
+  await click("restore");
+  await wait(".cm-line:has-text('最新版本')");
+  assert.doesNotMatch(await page.title(), /●/);
+  assert.equal(await page.locator("#conflict").isVisible(), false);
+  console.log("External reload, conflict, overwrite and restore passed");
   assert.deepEqual(errors, []);
   console.log(
     "Round trip, diagrams, IME, clipboard, history, find, cursor, scroll and save errors passed",

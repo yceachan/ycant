@@ -75,16 +75,20 @@ def smoke(step):
         print('WebView2 node fill pixels', colors[(244, 246, 247)], colors[(255, 241, 226)], flush=True)
         if not step:
             assert u.GetForegroundWindow() == hwnd, 'Window does not have keyboard focus'
+            other = path.with_suffix('.tmp')
+            other.write_bytes(external)
+            other.replace(path)
+            time.sleep(1)
             ctrl(0x23)  # End
             u.keybd_event(ord('X'), 0, 0, 0)
             u.keybd_event(ord('X'), 0, 2, 0)
             time.sleep(.5)
             ctrl(ord('S'))
             for _ in range(40):
-                if path.read_bytes() == original + b'x':
+                if path.read_bytes() == external + b'x':
                     break
                 time.sleep(.25)
-        assert path.read_bytes() == original + b'x', path.read_bytes()[-32:]
+        assert path.read_bytes() == external + b'x', path.read_bytes()[-32:]
         print('File comparison passed', step, flush=True)
     finally:
         ImageGrab.grab().save(f'windows-{step}.png')
@@ -96,5 +100,6 @@ path = Path('中文 目录/写作.md').absolute()
 path.parent.mkdir(exist_ok=True)
 original = Path('tests/note.md').read_bytes()
 path.write_bytes(original)
+external = original + b'\nexternal'
 for step in range(2):
     smoke(step)

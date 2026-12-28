@@ -40,6 +40,11 @@
         <button id="mode" aria-pressed="false" title="切换源码 Ctrl+/"></button>
       </nav>
     </header>
+    <div id="conflict" role="alert" hidden>
+      <span>文件已在外部修改。恢复将放弃本地修改，保存将覆盖磁盘版本。</span>
+      <button id="restore" title="重新读取磁盘上的最新内容">恢复</button>
+      <button id="overwrite" title="用当前内容覆盖磁盘版本">保存</button>
+    </div>
     <div id="workspace">
       <aside id="panel" aria-label="导航">
         <div
