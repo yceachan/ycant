@@ -9,16 +9,16 @@ use tauri_plugin_dialog::DialogExt;
 #[derive(serde::Serialize)]
 pub struct Entry {
     name: String,
-    path: PathBuf,
-    directory: bool,
+    pub path: PathBuf,
+    pub directory: bool,
 }
 #[derive(serde::Serialize)]
 pub struct Folder {
     path: PathBuf,
-    entries: Vec<Entry>,
+    pub entries: Vec<Entry>,
 }
 
-fn document(path: &Path) -> bool {
+pub(super) fn document(path: &Path) -> bool {
     path.extension()
         .and_then(|s| s.to_str())
         .is_some_and(|ext| {
@@ -29,7 +29,7 @@ fn document(path: &Path) -> bool {
         })
 }
 
-fn within(root: &Path, path: &Path) -> Result<PathBuf, String> {
+pub(super) fn within(root: &Path, path: &Path) -> Result<PathBuf, String> {
     let path = path.canonicalize().map_err(|e| e.to_string())?;
     if !path.starts_with(root) {
         return Err("路径不在已打开的文件夹内".into());
@@ -37,7 +37,7 @@ fn within(root: &Path, path: &Path) -> Result<PathBuf, String> {
     Ok(path)
 }
 
-fn list(path: PathBuf) -> std::io::Result<Folder> {
+pub(super) fn list(path: PathBuf) -> std::io::Result<Folder> {
     let mut entries = Vec::new();
     for item in fs::read_dir(&path)? {
         let item = item?;
@@ -102,7 +102,7 @@ pub async fn open_entry(current: State<'_, Current>, path: PathBuf) -> Result<No
         return Err("请选择 Markdown 或文本文件".into());
     }
     let note = read(path).map_err(|e| e.to_string())?;
-    current.0.lock().unwrap().file = Some(note.path.clone());
+    current.opened(&note.path);
     Ok(note)
 }
 
@@ -153,4 +153,46 @@ mod tests {
         assert!(within(&folder.path, &root.join("..")).is_err());
         assert!(within(&folder.path, &folder.entries[1].path).is_ok());
     }
+}
+
+#[tauri::command]
+pub fn watch_tree(
+    current: State<Current>,
+    channel: tauri::ipc::Channel<Option<String>>,
+) -> Result<(), String> {
+    let root = current
+        .0
+        .lock()
+        .unwrap()
+        .root
+        .clone()
+        .ok_or("请先打开文件夹")?;
+
+    use notify::{event::ModifyKind, EventKind, RecursiveMode, Watcher};
+    let mut watcher = notify::recommended_watcher(move |evt: notify::Result<notify::Event>| {
+        let msg = match evt {
+            Ok(e)
+                if e.need_rescan()
+                    || matches!(
+                        e.kind,
+                        EventKind::Create(_)
+                            | EventKind::Remove(_)
+                            | EventKind::Modify(ModifyKind::Name(_))
+                    ) =>
+            {
+                None
+            }
+            Ok(_) => return,
+            Err(e) => Some(e.to_string()),
+        };
+        if let Err(e) = channel.send(msg) {
+            eprintln!("目录变更通知失败 · {e}")
+        }
+    })
+    .map_err(|e| e.to_string())?;
+    watcher
+        .watch(&root, RecursiveMode::Recursive)
+        .map_err(|e| e.to_string())?;
+    current.0.lock().unwrap().tree_watcher = Some(watcher);
+    Ok(())
 }

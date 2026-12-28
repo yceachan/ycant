@@ -1,4 +1,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+mod library;
 mod picgo;
 mod workspace;
 use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
@@ -18,6 +19,8 @@ struct Workspace {
     file: Option<PathBuf>,
     root: Option<PathBuf>,
     watcher: Option<RecommendedWatcher>,
+    tree_watcher: Option<RecommendedWatcher>,
+    opened: std::collections::HashSet<PathBuf>,
 }
 impl Current {
     fn opened(&self, path: &Path) {
@@ -25,6 +28,7 @@ impl Current {
         if !ws.root.as_ref().is_some_and(|dir| path.starts_with(dir)) {
             ws.root = path.parent().map(Path::to_path_buf);
         }
+        ws.opened.insert(path.to_owned());
         ws.file = Some(path.to_owned());
     }
 }
@@ -254,9 +258,16 @@ fn main() {
             save_note,
             local_image,
             workspace::folder,
+            workspace::watch_tree,
             workspace::open_entry,
             workspace::link_path,
             workspace::open_web,
+            library::recent,
+            library::recent_folder,
+            library::open_recent,
+            library::activate_note,
+            library::search_notes,
+            library::manage_entry,
             picgo::upload_image,
             picgo::upload_local_image
         ])

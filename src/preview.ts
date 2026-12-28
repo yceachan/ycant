@@ -21,8 +21,7 @@ import { destinations, localImage, type Destination } from "./links";
 import type { Tree } from "@lezer/common";
 import { mount } from "pele-elk-enhance";
 import { invoke } from "@tauri-apps/api/core";
-import { marked } from "marked";
-import DOMPurify from "dompurify";
+import { Table } from "./table";
 import { mathTooltip, renderMath } from "./math";
 
 export const toggle = StateEffect.define<boolean>();
@@ -114,26 +113,6 @@ class Content extends WidgetType {
     if (this.kind === "alert-title") el.textContent = this.value;
     if (this.kind === "math" || this.kind === "display")
       renderMath(el, this.value, this.kind === "display");
-    if (this.kind === "table")
-      el.innerHTML = DOMPurify.sanitize(
-        marked.parse(this.value, { async: false }),
-        {
-          ALLOWED_TAGS: [
-            "table",
-            "thead",
-            "tbody",
-            "tr",
-            "th",
-            "td",
-            "em",
-            "strong",
-            "code",
-            "del",
-            "br",
-          ],
-          ALLOWED_ATTR: ["align"],
-        },
-      );
     if (this.kind === "image") {
       const label =
         this.value.match(/^!\[([^\]]*)\]/)?.[1] ||
@@ -487,8 +466,13 @@ export function preview(follow: (address: string) => void) {
           hide(from, to);
           return false;
         }
-        if (name === "Table" && !active) {
-          replace(from, to, "table", text(from, to), true);
+        if (name === "Table") {
+          dec.push(
+            Decoration.replace({
+              widget: new Table(from, text(from, to)),
+              block: true,
+            }).range(from, to),
+          );
           return false;
         }
         if (name === "Image" || name === "HTMLTag" || name === "HTMLBlock") {

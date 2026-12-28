@@ -740,3 +740,29 @@ footer {
 .contents {border-left:2px solid var(--line);margin:1em 0}
 .toc-link {color:var(--accent);text-align:left}
 .cm-tooltip-autocomplete {font:14px var(--mono)}
+.table-actions {display:flex;gap:2px;justify-content:flex-end;visibility:hidden}
+.table:hover .table-actions,.table:focus-within .table-actions {visibility:visible}
+.table-actions button {font-size:12px}
+.table td, .table th {min-width:5em;cursor:text}
+.table input {font:inherit;width:100%;color:inherit;background:var(--paper);border:0;outline:1px solid var(--accent)}
+.table img {max-width:100%;max-height:12em}
+#writing{flex:1;display:flex;min-width:0;flex-direction:column}
+#writing main{min-height:0}
+#tabs,.actions,.dialog-heading{display:flex;align-items:center;gap:4px}
+#tabs{overflow-x:auto;border-bottom:1px solid var(--line);padding:2px 10px}
+#tabs button{white-space:nowrap;max-width:220px;overflow:hidden;justify-content:start}
+#tabs [aria-current]{font-weight:600}
+dialog,.context-menu{border:1px solid var(--line);border-radius:10px;color:var(--ink);background:var(--paper);box-shadow:0 6px 32px #30251620;padding:8px}
+.context-menu{inset:auto;margin:0;max-height:85vh;overflow:auto}
+#tools{inset:44px 14px auto auto}
+.context-menu button,.results button{width:100%;justify-content:start;text-align:left;overflow-wrap:anywhere}
+dialog{padding:18px;width:min(580px,92vw);max-height:82vh}
+dialog::backdrop{background:#21191247}
+.dialog-heading{justify-content:space-between;font-size:16px;font-weight:600;margin-bottom:12px}
+.dialog-heading button{font-size:13px}
+dialog input:not([type=checkbox]),dialog select{width:100%;padding:8px;border:1px solid var(--line);border-radius:6px;background:var(--subtle);font:inherit;color:inherit}
+dialog button{color:var(--accent)}
+.actions{justify-content:space-evenly}
+.results{overflow:auto;max-height:55vh;margin-top:10px}
+#tree .actions button{font-size:12px;min-width:0}
+@media(max-width:520px){header nav{gap:0}header nav button{padding-inline:4px}header i{display:none}#name{flex:1}}

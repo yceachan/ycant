@@ -37,9 +37,15 @@
           <small>仅上传本文档中的本地图片</small>
         </div>
         <button id="find" title="查找 Ctrl+F"></button>
+        <button id="more" popovertarget="tools" title="更多操作">···</button>
         <button id="mode" aria-pressed="false" title="切换源码 Ctrl+/"></button>
       </nav>
     </header>
+    <div id="tools" class="context-menu" popover>
+      <button data-command="tab">新建标签页　Ctrl+T</button>
+      <button data-command="quick">最近与快速打开　Ctrl+P</button>
+      <button data-command="full-search">文件夹搜索　Ctrl+Shift+F</button>
+    </div>
     <div id="conflict" role="alert" hidden>
       <span>文件已在外部修改。恢复将放弃本地修改，保存将覆盖磁盘版本。</span>
       <button id="restore" title="重新读取磁盘上的最新内容">恢复</button>
@@ -72,6 +78,10 @@
             </button>
             <button id="reload" title="刷新目录" aria-label="刷新目录"></button>
           </div>
+          <div class="actions">
+            <button id="quick">快速打开</button
+            ><button id="full-search">全文搜索</button>
+          </div>
           <div id="entries"></div>
         </section>
         <section
@@ -80,7 +90,10 @@
           aria-labelledby="outline"
         ></section>
       </aside>
-      <main></main>
+      <div id="writing">
+        <div id="tabs" hidden></div>
+        <main></main>
+      </div>
     </div>
     <footer>
       <span id="status" role="status"></span><span id="count"></span>

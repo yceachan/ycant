@@ -42,6 +42,20 @@ try {
             return;
           case "new_note":
             return;
+          case "recent":
+            return { files: [], folders: [] };
+          case "activate_note":
+          case "watch_tree":
+            return;
+          case "search_notes":
+            return [
+              {
+                path: "/notes/b.md",
+                label: "b.md",
+                line: a.full ? 3 : 0,
+                snippet: "目标段落",
+              },
+            ];
           case "folder":
             return { path: "/notes", entries: [] };
           default:
@@ -115,6 +129,60 @@ try {
   await click(".backref");
   await wait("#count:has-text('第 7 行')");
   console.log("Authoring, lists, jumps and completions passed");
+  await page.route("https://images.example/**", (route) =>
+    route.fulfill({
+      path: "src-tauri/icons/32x32.png",
+      contentType: "image/png",
+    }),
+  );
+  await note(
+    "表格\n\n| 甲 | 乙 |\n| --- | --- |\n| ![图](https://images.example/a.png) | 内容 |\n\n结束",
+  );
+  await wait("td img");
+  await click("td:last-child");
+  await page.keyboard.type("last");
+  await key("Shift+Tab");
+  assert.match(
+    await page.locator("td:first-child input").inputValue(),
+    /^!\[图\]/,
+  );
+  await key("Tab");
+  await click("button:has-text('下方插行')");
+  await wait("table tr:nth-child(3)");
+  await click("tr:last-child td:last-child");
+  await click("button:has-text('右侧插列')");
+  await wait("tr:last-child td:nth-child(3)");
+  await click("tr:last-child td:last-child");
+  await click("button:has-text('删除列')");
+  await click("tr:last-child td:last-child");
+  await click("button:has-text('删除行')");
+  assert.equal(
+    await saved(),
+    "表格\n\n| 甲 | 乙 |\n| --- | --- |\n| ![图](https://images.example/a.png) | last |\n\n结束",
+  );
+  await click("#open");
+  await wait("td:has-text('last')");
+  assert.ok(
+    await page.locator("td img").evaluate((img) => img.naturalWidth > 0),
+  );
+  console.log("Cell editing, image, navigation and table structure passed");
+  await key("Control+Shift+f");
+  await page.locator("dialog input").fill("目标");
+  await click(".results button");
+  await wait("#count:has-text('第 3 行')");
+  await key("Control+End");
+  await type("草稿");
+  await key("Control+t");
+  await wait("#tabs");
+  await type("另一份");
+  await click("#tabs button:has-text('b.md')");
+  await wait(".cm-line:has-text('目标段落草稿')");
+  await click("#tabs button:has-text('未命名')");
+  await wait(".cm-line:has-text('另一份')");
+  await key("Control+p");
+  await wait(".results button");
+  await key("Escape");
+  console.log("Search and draft tab switching passed");
   assert.deepEqual(errors, []);
 } finally {
   await browser.close();

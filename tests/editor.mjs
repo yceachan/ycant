@@ -66,6 +66,7 @@ try {
           throw Error("unexpected upload confirmation");
         if (command === "plugin:dialog|message")
           return window.discard ? "放弃修改" : "继续编辑";
+        if (["watch_tree","recent","activate_note"].includes(command))return;
         if (command === "folder")
           return args.path
             ? {

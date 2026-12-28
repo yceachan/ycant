@@ -1,5 +1,6 @@
 import type { ChangeDesc } from "@codemirror/state";
-import { invoke } from "@tauri-apps/api/core";
+import { library } from "./library";
+import { Channel, invoke } from "@tauri-apps/api/core";
 import {
   createElement,
   PanelLeft,
@@ -28,7 +29,13 @@ type Directory = {
 const get = (id: string) => document.getElementById(id)!;
 
 export function navigation(
-  open: (path: string) => void,
+  open: (
+    path: string,
+    line?: number,
+    newTab?: boolean,
+    recent?: boolean,
+  ) => void,
+  moved: (old: string, path: string) => Promise<void>,
   jump: (pos: number) => void,
   fail: (message: string) => void,
 ) {
@@ -120,6 +127,19 @@ export function navigation(
     if (narrow.matches) setExpanded(false);
   });
   const root = get("entries");
+  const tools = library(
+    open,
+    () => {
+      tab(true);
+      setExpanded(true);
+    },
+    moved,
+    fail,
+  );
+  let watched = "",
+    timer = 0;
+  get("quick").onclick = () => void tools.search(false);
+  get("full-search").onclick = () => void tools.search(true);
   let file = "",
     revision = 0;
   const expanded = new Set<string>();
@@ -131,6 +151,8 @@ export function navigation(
         label = document.createElement("span");
       label.textContent = entry.name;
       row.title = entry.name;
+      row.oncontextmenu = (e) =>
+        tools.menu(e, entry.path, entry.directory, false);
       row.append(createElement(entry.directory ? Folder : FileText), label);
       host.append(row);
       if (entry.directory) {
@@ -163,8 +185,9 @@ export function navigation(
       } else {
         row.className = "note";
         if (entry.path === file) row.setAttribute("aria-current", "page");
-        row.onclick = () => {
-          if (entry.path !== file) open(entry.path);
+        row.onclick = (event) => {
+          if (entry.path !== file)
+            open(entry.path, 0, event.ctrlKey || event.metaKey);
           if (narrow.matches) setExpanded(false);
         };
       }
@@ -183,6 +206,19 @@ export function navigation(
         dir.path.split(/[\\/]/).at(-1) || dir.path;
       get("folder").title = "打开文件夹 · " + dir.path;
       populate(root, dir);
+      root.oncontextmenu = (e) => tools.menu(e, dir.path, true, true);
+      get("folder").oncontextmenu = root.oncontextmenu;
+      if (pick) await invoke("recent", { remember: true });
+      if (watched !== dir.path) {
+        const channel = new Channel<string | null>((error) => {
+          if (error) return fail(error);
+          window.clearTimeout(timer);
+          if (!get("tree").hidden)
+            timer = window.setTimeout(() => void refresh(), 180);
+        });
+        await invoke("watch_tree", { channel });
+        watched = dir.path;
+      }
     } catch (e) {
       fail(String(e));
     }
@@ -246,6 +282,8 @@ export function navigation(
   }
 
   return {
+    search: tools.search,
+    collapsed: () => Array.from(collapsed),
     toggle() {
       const opening = panel.hidden;
       if (opening && !headings.length) tab(true);
@@ -256,8 +294,13 @@ export function navigation(
       if (!get("tree").hidden) void refresh();
     },
     highlight,
-    update(items: Heading[], pos: number, changes?: ChangeDesc) {
-      const previous = new Set<number>();
+    update(
+      items: Heading[],
+      pos: number,
+      changes?: ChangeDesc,
+      folds: number[] = [],
+    ) {
+      const previous = new Set<number>(folds);
       if (changes)
         for (const at of collapsed) previous.add(changes.mapPos(at, 1));
       collapsed = new Set();

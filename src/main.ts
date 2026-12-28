@@ -13,6 +13,7 @@ import { openSearchPanel, search, searchKeymap } from "@codemirror/search";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Channel, invoke, isTauri } from "@tauri-apps/api/core";
 import { ask } from "@tauri-apps/plugin-dialog";
+import { tabs, place, remember, type Snapshot } from "./tabs";
 import { navigation } from "./navigation";
 import { frontMatter } from "./markdown";
 import { localImage } from "./links";
@@ -37,8 +38,52 @@ function jump(pos: number) {
   });
   view.focus();
 }
+let noteId = "";
+const documents = tabs(
+  (i) => void run("select", String(i)),
+  () => void run("close-tab"),
+);
+function position() {
+  return {
+    cursor: view.state.selection.main.head,
+    scroll: view.scrollDOM.scrollTop,
+    folds: nav.collapsed(),
+  };
+}
+function snapshot(): Snapshot {
+  return {
+    path: file,
+    text: source.text,
+    saved,
+    conflict,
+    position: position(),
+    plain,
+    id: noteId,
+  };
+}
+async function openAt(path: string, line = 0, add = false, recent = false) {
+  const index = documents.find(path);
+  if (index >= 0) await run("select", String(index));
+  else if (path !== file)
+    await run(add ? "add-entry" : recent ? "recent" : "entry", path);
+  if (file === path && line > 0 && line <= view.state.doc.lines)
+    jump(view.state.doc.line(line).from);
+}
 const nav = navigation(
-  (path) => void run("entry", path),
+  openAt,
+  async (old, dest) => {
+    const renamed = (path: string) =>
+      path === old || path.startsWith(old + "/") || path.startsWith(old + "\\")
+        ? dest + path.slice(old.length)
+        : path;
+    documents.move(renamed);
+    if (file !== renamed(file)) {
+      file = renamed(file);
+      nav.current(file);
+      await watch();
+    }
+    status();
+  },
   jump,
   (e) => status(e, true),
 );
@@ -125,6 +170,7 @@ async function watch() {
     else queueRefresh();
   });
   await invoke("watch_note", { onChange });
+  await invoke("recent", { remember: true });
   // Cover writes between opening the file and subscribing to its directory.
   queueRefresh();
 }
@@ -134,6 +180,7 @@ function status(message = "", failed = false) {
   document.title = (needsSave() ? "● " : "") + title + " — ycant";
   get("name").textContent = (needsSave() ? "● " : "") + title;
   get("name").title = file;
+  documents.draw(get("name").textContent!);
   get("status").textContent =
     message ||
     (conflict === null
@@ -149,20 +196,25 @@ function status(message = "", failed = false) {
   get("count").textContent =
     "第 " + line.number + " 行   ·   " + doc.length + " 字符";
 }
-function load(note: Note = { path: "", text: "" }) {
-  setConflict();
+function load(note: Note = { path: "", text: "" }, state?: Snapshot) {
+  const previous =
+    state?.position ?? (file !== note.path ? place(note.path) : undefined);
+  noteId = state?.id ?? crypto.randomUUID();
+  setConflict(state?.conflict);
   rendering?.destroy();
   view?.destroy();
   file = note.path;
-  saved = note.text;
-  source = new Source(saved);
+  saved = state?.saved ?? note.text;
+  source = new Source(note.text);
   plain = false;
   get("mode").setAttribute("aria-pressed", "false");
   rendering = preview(follow);
   const header = frontMatter(source.initial);
-  const anchor = header
-    ? Math.min(header.length + 1, source.initial.length)
-    : 0;
+  const anchor = previous
+    ? Math.min(previous.cursor, source.initial.length)
+    : header
+      ? Math.min(header.length + 1, source.initial.length)
+      : 0;
   view = new EditorView({
     parent: document.querySelector("main")!,
     state: EditorState.create({
@@ -229,8 +281,15 @@ function load(note: Note = { path: "", text: "" }) {
     }),
   });
   nav.current(file);
-  nav.update(rendering.headings(view.state.doc), anchor);
+  nav.update(
+    rendering.headings(view.state.doc),
+    anchor,
+    undefined,
+    previous?.folds,
+  );
+  if (state?.plain) mode();
   view.focus();
+  if (previous) view.scrollDOM.scrollTop = previous.scroll;
   status();
 }
 function jumpToHeading(fragment: string) {
@@ -256,7 +315,7 @@ async function follow(address: string) {
     const path = await invoke<string>("link_path", {
       name: decodeURIComponent(relative),
     });
-    if (file !== path) await run("entry", path);
+    if (file !== path) await openAt(path);
     if (file === path && title) jumpToHeading(title);
   } catch (e) {
     status(String(e), true);
@@ -407,13 +466,62 @@ async function run(action: string, path?: string) {
     return;
   }
   if (busy) return;
+  if (action === "quick" || action === "full-search")
+    return nav.search(action === "full-search");
+  if (action === "select" && Number(path) === documents.active) return;
+  if (action === "close-tab" && documents.count === 1) action = "new";
   busy = true;
-  const leaving = ["entry", "open", "new", "startup", "close"].includes(action);
+  const leaving = [
+    "entry",
+    "recent",
+    "open",
+    "new",
+    "startup",
+    "close",
+    "close-tab",
+    "select",
+    "tab",
+    "add-entry",
+  ].includes(action);
+  const keep = ["select", "tab", "add-entry", "startup"].includes(action);
   if (leaving) view.dom.inert = true;
   try {
-    if (leaving && action !== "startup" && !(await discard())) return;
-    if (action === "entry") {
-      load(await invoke<Note>("open_entry", { path }));
+    if (leaving) remember(file, position());
+    if (leaving && !keep && !(await discard())) return;
+    if (action === "tab" || action === "add-entry") {
+      const old = snapshot();
+      const next =
+        action === "tab"
+          ? undefined
+          : await invoke<Note>("open_entry", { path });
+      if (!next) await invoke("new_note");
+      documents.add(old);
+      load(next);
+      if (next) await watch();
+      return;
+    }
+    if (action === "select" || action === "close-tab") {
+      const index =
+        action === "select"
+          ? Number(path)
+          : documents.active === 0
+            ? 1
+            : documents.active - 1;
+      const next = documents.get(index)!;
+      if (next.path) await invoke("activate_note", { path: next.path });
+      else await invoke("new_note");
+      if (action === "select") documents.switch(index, snapshot());
+      else documents.remove(index);
+      load(next, next);
+      if (next.path) await watch();
+      return;
+    }
+    if (action === "entry" || action === "recent") {
+      load(
+        await invoke<Note>(action === "recent" ? "open_recent" : "open_entry", {
+          path,
+        }),
+      );
       await watch();
     }
     if (action === "new") {
@@ -469,6 +577,8 @@ async function run(action: string, path?: string) {
     if (action === "redo") redo(view);
     if (action === "find") openSearchPanel(view);
     if (action === "close") {
+      if (documents.dirty() >= 0)
+        return status("请先保存或关闭其他未保存的标签页", true);
       rendering.destroy();
       await getCurrentWindow().destroy();
     }
@@ -488,6 +598,13 @@ for (const button of document.querySelectorAll<HTMLButtonElement>(
   button.onmousedown = (e) => e.preventDefault();
   button.onclick = () => void run(button.dataset.action ?? button.id);
 }
+get("tools").onclick = (e) => {
+  const action = (e.target as HTMLElement).closest("button")?.dataset.command;
+  if (action) {
+    get("tools").hidePopover();
+    void run(action);
+  }
+};
 document.addEventListener(
   "keydown",
   (e) => {
@@ -499,7 +616,10 @@ document.addEventListener(
         s: e.shiftKey ? "as" : "save",
         n: "new",
         "/": "mode",
-        f: "find",
+        f: e.shiftKey ? "full-search" : "find",
+        p: "quick",
+        t: "tab",
+        w: "close-tab",
       } as Record<string, string | undefined>
     )[e.key.toLowerCase()];
     if (action) {
