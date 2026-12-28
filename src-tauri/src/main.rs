@@ -1,4 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+mod picgo;
+mod workspace;
+use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use std::{
     fs,
     io::{self, Write},
@@ -9,7 +12,22 @@ use tauri::{AppHandle, State};
 use tauri_plugin_dialog::DialogExt;
 
 #[derive(Default)]
-struct Current(Mutex<Option<PathBuf>>);
+struct Current(Mutex<Workspace>);
+#[derive(Default)]
+struct Workspace {
+    file: Option<PathBuf>,
+    root: Option<PathBuf>,
+    watcher: Option<RecommendedWatcher>,
+}
+impl Current {
+    fn opened(&self, path: &Path) {
+        let mut ws = self.0.lock().unwrap();
+        if !ws.root.as_ref().is_some_and(|dir| path.starts_with(dir)) {
+            ws.root = path.parent().map(Path::to_path_buf);
+        }
+        ws.file = Some(path.to_owned());
+    }
+}
 
 #[derive(serde::Serialize)]
 struct Note {
@@ -22,7 +40,14 @@ fn read(path: PathBuf) -> io::Result<Note> {
     let text = fs::read_to_string(&path)?;
     Ok(Note { path, text })
 }
-fn write(path: &Path, text: &str) -> io::Result<()> {
+#[derive(serde::Serialize, Debug, PartialEq)]
+#[serde(untagged)]
+enum SaveResult {
+    Saved(PathBuf),
+    Conflict { disk: String },
+}
+
+fn write(path: &Path, text: &str, expected: Option<&str>) -> io::Result<SaveResult> {
     let mut temp = tempfile::NamedTempFile::new_in(path.parent().unwrap_or(Path::new(".")))?;
     if let Ok(meta) = fs::metadata(path) {
         if meta.permissions().readonly() {
@@ -32,8 +57,55 @@ fn write(path: &Path, text: &str) -> io::Result<()> {
     }
     temp.write_all(text.as_bytes())?;
     temp.as_file().sync_all()?;
+    // A save shortcut may beat the file-system notification.
+    if let Some(expected) = expected {
+        let disk = fs::read_to_string(path)?;
+        if disk != expected && disk != text {
+            return Ok(SaveResult::Conflict { disk });
+        }
+    }
     temp.persist(path).map_err(|e| e.error)?;
+    Ok(SaveResult::Saved(path.to_owned()))
+}
+
+#[tauri::command]
+fn watch_note(
+    current: State<Current>,
+    on_change: tauri::ipc::Channel<Option<String>>,
+) -> Result<(), String> {
+    let mut ws = current.0.lock().unwrap();
+    ws.watcher = None;
+    let path = ws.file.as_ref().ok_or("未打开文档")?;
+    let name = path.file_name().unwrap().to_owned();
+    // Watch the directory so the subscription survives atomic replacement.
+    let mut watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
+        let error = match event {
+            Ok(event)
+                if event.need_rescan()
+                    || (!matches!(event.kind, EventKind::Access(_))
+                        && event.paths.iter().any(|p| p.file_name() == Some(&name))) =>
+            {
+                None
+            }
+            Ok(_) => return,
+            Err(e) => Some(e.to_string()),
+        };
+        if let Err(e) = on_change.send(error) {
+            eprintln!("发送文档变更通知失败: {e}");
+        }
+    })
+    .map_err(|e| e.to_string())?;
+    watcher
+        .watch(path.parent().unwrap(), RecursiveMode::NonRecursive)
+        .map_err(|e| e.to_string())?;
+    ws.watcher = Some(watcher);
     Ok(())
+}
+
+#[tauri::command]
+async fn read_current(current: State<'_, Current>) -> Result<String, String> {
+    let path = current.0.lock().unwrap().file.clone().ok_or("未打开文档")?;
+    fs::read_to_string(path).map_err(|e| format!("无法重载文档 · {e}"))
 }
 
 #[tauri::command]
@@ -55,13 +127,15 @@ async fn open_note(
     };
     let Some(path) = path else { return Ok(None) };
     let note = read(path).map_err(|e| e.to_string())?;
-    *current.0.lock().unwrap() = Some(note.path.clone());
+    current.opened(&note.path);
     Ok(Some(note))
 }
 
 #[tauri::command]
 fn new_note(current: State<Current>) {
-    *current.0.lock().unwrap() = None
+    let mut ws = current.0.lock().unwrap();
+    ws.file = None;
+    ws.watcher = None;
 }
 
 #[tauri::command]
@@ -69,9 +143,10 @@ async fn save_note(
     app: AppHandle,
     current: State<'_, Current>,
     text: String,
+    expected: String,
     save_as: bool,
-) -> Result<Option<PathBuf>, String> {
-    let old = current.0.lock().unwrap().clone();
+) -> Result<Option<SaveResult>, String> {
+    let old = current.0.lock().unwrap().file.clone();
     let path = if save_as || old.is_none() {
         let name = old
             .as_ref()
@@ -94,17 +169,21 @@ async fn save_note(
             path
         }
     } else {
-        old.unwrap()
+        old.clone().unwrap()
     };
-    write(&path, &text).map_err(|e| e.to_string())?;
-    *current.0.lock().unwrap() = Some(path.clone());
-    Ok(Some(path))
+    let expected = (old.as_ref() == Some(&path)).then_some(expected.as_str());
+    let result = write(&path, &text, expected).map_err(|e| e.to_string())?;
+    if let SaveResult::Saved(path) = &result {
+        current.opened(path);
+    }
+    Ok(Some(result))
 }
 
 fn resolve_image(note: &Path, name: &str) -> Result<PathBuf, String> {
     let dir = note.parent().ok_or("缺少文档目录")?;
     let image = dir.join(name).canonicalize().map_err(|e| e.to_string())?;
     if !image.starts_with(dir)
+        || !image.is_file()
         || !matches!(
             image
                 .extension()
@@ -123,7 +202,13 @@ async fn local_image(
     current: State<'_, Current>,
     name: String,
 ) -> Result<tauri::ipc::Response, String> {
-    let note = current.0.lock().unwrap().clone().ok_or("请先保存文档")?;
+    let note = current
+        .0
+        .lock()
+        .unwrap()
+        .file
+        .clone()
+        .ok_or("请先保存文档")?;
     let data = fs::read(resolve_image(&note, &name)?).map_err(|e| e.to_string())?;
     Ok(tauri::ipc::Response::new(data))
 }
@@ -133,9 +218,15 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
             open_note,
+            watch_note,
+            read_current,
             new_note,
             save_note,
-            local_image
+            local_image,
+            workspace::folder,
+            workspace::open_entry,
+            picgo::upload_image,
+            picgo::upload_local_image
         ])
         .run(tauri::generate_context!())
         .expect("启动 ycant 失败");
@@ -149,12 +240,28 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("笔记 空格.md");
         let source = "\u{feff}# 研究  \r\n\n未知块\r\n";
-        write(&path, source).unwrap();
+        write(&path, source, None).unwrap();
         assert_eq!(read(path.clone()).unwrap().text, source);
-        write(&path, "正文").unwrap();
+        write(&path, "正文", Some(source)).unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), "正文");
-        assert!(write(root.path(), "无法覆盖目录").is_err());
-        assert!(write(&root.path().join("缺失/test.md"), "正文").is_err());
+        assert!(write(root.path(), "无法覆盖目录", None).is_err());
+        assert!(write(&root.path().join("缺失/test.md"), "正文", None).is_err());
         assert!(resolve_image(&path, "笔记 空格.md").is_err());
+    }
+
+    #[test]
+    fn save_requires_the_last_seen_disk_version() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("笔记.md");
+        fs::write(&path, "外部").unwrap();
+        assert_eq!(
+            write(&path, "本地", Some("原文")).unwrap(),
+            SaveResult::Conflict {
+                disk: "外部".into()
+            }
+        );
+        assert_eq!(fs::read_to_string(&path).unwrap(), "外部");
+        write(&path, "本地", Some("外部")).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "本地");
     }
 }

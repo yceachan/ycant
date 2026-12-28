@@ -10,6 +10,8 @@ tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
 tempfile = "3"
 serde = { version = "1", features = ["derive"] }
+serde_json = "1.0.157"
+notify = { version = "8", default-features = false }
 [profile.release]
 strip = true
 opt-level = "s"

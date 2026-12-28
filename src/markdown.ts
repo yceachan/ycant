@@ -1,0 +1,190 @@
+import { parser, GFM } from "@lezer/markdown";
+import type { SyntaxNode, Tree } from "@lezer/common";
+import { EditorSelection, type Text } from "@codemirror/state";
+import type { Command } from "@codemirror/view";
+import type { Heading } from "./navigation";
+
+// Only a closed YAML mapping at the very start can mask Markdown syntax.
+export function frontMatter(text: string) {
+  const match = /^---[ \t]*\n([\s\S]*?)\n(?:---|\.\.\.)[ \t]*(?=\n|$)/.exec(
+    text,
+  );
+  return match && /^[^#\s:][^:\n]*:(?:[ \t]|$)/m.test(match[1]) ? match[0] : "";
+}
+
+export const markdown = parser.configure([
+  GFM,
+  {
+    defineNodes: ["InlineMath", "DisplayMath"],
+    parseInline: [
+      {
+        name: "Math",
+        parse(cx, next, pos) {
+          if (next !== 36) return -1;
+          const display = cx.char(pos + 1) === 36;
+          const size = display ? 2 : 1;
+          for (let i = pos + size; i < cx.end; i++) {
+            if (cx.char(i) === 92) {
+              i++;
+              continue;
+            }
+            if (!display && cx.char(i) === 10) break;
+            if (cx.char(i) === 36 && (!display || cx.char(i + 1) === 36)) {
+              if (i === pos + size) return -1;
+              return cx.addElement(
+                cx.elt(display ? "DisplayMath" : "InlineMath", pos, i + size),
+              );
+            }
+          }
+          return -1;
+        },
+      },
+    ],
+  },
+]);
+
+export function outline(tree: Tree, doc: Text) {
+  const items: Heading[] = [];
+  tree.iterate({
+    enter({ node, name, from, to }) {
+      if (!/^(ATX|Setext)Heading/.test(name)) return;
+      if (node.parent?.name !== "Document") return;
+      const text = doc
+        .sliceString(from, to)
+        .replace(/^#{1,6}\s*|\s+#+\s*$|\n[=-]+\s*$/g, "")
+        .replace(/!?\[([^\]]*)\]\([^)]+\)/g, "$1")
+        .replace(/\*\*|`/g, "")
+        .trim();
+      if (!text) return;
+      items.push({
+        level: Number(name.at(-1)),
+        pos: from,
+        text,
+      });
+    },
+  });
+  return items;
+}
+
+export function writingKeys(tree: () => Tree, plain: () => boolean) {
+  function command(action: string): Command {
+    return (view) => {
+      const { doc, selection } = view.state;
+      if (
+        plain() ||
+        view.composing ||
+        selection.ranges.length !== 1 ||
+        !selection.main.empty
+      )
+        return false;
+      const pos = selection.main.head,
+        line = doc.lineAt(pos);
+      const mark = tree().resolveInner(line.from + line.text.search(/\S|$/), 1);
+      if (mark.name === "QuoteMark" && action !== "Backspace") {
+        let node: SyntaxNode | null = tree().resolveInner(pos, -1);
+        while (node && node.name !== "FencedCode" && node.name !== "Blockquote")
+          node = node.parent;
+        const fence = node?.name === "FencedCode" ? node : null;
+        const opening = fence && doc.lineAt(fence.from);
+        const quote = /^(?:[ \t]*> ?)+/.exec(opening?.text ?? line.text)?.[0];
+        if (!quote || pos < line.from + quote.length) return false;
+        const start = line.from + quote.length;
+        const body = line.text.slice(quote.length);
+        if (action === "Enter") {
+          if (!fence && !body.trim()) {
+            view.dispatch({
+              changes: { from: line.from, to: line.to },
+              userEvent: "delete.backward",
+            });
+            return true;
+          }
+          const indent = /^\s*/.exec(doc.sliceString(start, pos))![0];
+          const prefix = quote.endsWith(">") ? quote + " " : quote;
+          view.dispatch(view.state.replaceSelection("\n" + prefix + indent), {
+            scrollIntoView: true,
+            userEvent: "input",
+          });
+          return true;
+        }
+        if (fence && opening?.number !== line.number) {
+          const deeper = action === "Tab";
+          const count = Math.min(2, body.search(/\S|$/));
+          const changes = view.state.changes(
+            deeper
+              ? { from: start, insert: "  " }
+              : { from: start, to: start + count },
+          );
+          view.dispatch({
+            changes,
+            selection: EditorSelection.cursor(changes.mapPos(pos, 1)),
+            userEvent: "input.indent",
+          });
+          return true;
+        }
+      }
+      if (
+        action === "Enter" &&
+        line.text === "$$" &&
+        pos === line.to &&
+        mark.name === "Paragraph"
+      ) {
+        view.dispatch({
+          changes: { from: pos, insert: "\n\n$$" },
+          selection: { anchor: pos + 1 },
+          scrollIntoView: true,
+        });
+        return true;
+      }
+      const m = /^( *)([-+*]) (.*)$/.exec(line.text);
+      if (!m || mark.name !== "ListMark" || pos < line.from + m[1].length + 2)
+        return false;
+      const prefix = m[1] + m[2] + " ";
+      if (action === "Enter" && m[3].trim()) {
+        view.dispatch(view.state.replaceSelection("\n" + prefix), {
+          scrollIntoView: true,
+          userEvent: "input",
+        });
+        return true;
+      }
+      if (action === "Backspace" && pos !== line.from + prefix.length)
+        return false;
+      const item = mark.parent!;
+      const deeper = action === "Tab";
+      if (deeper && !item.prevSibling) return true;
+      if (!deeper && !m[1]) {
+        if (action === "Shift-Tab") return true;
+        view.dispatch({
+          changes: { from: line.from, to: line.from + prefix.length },
+          userEvent: "delete.backward",
+        });
+        return true;
+      }
+      const end = doc.lineAt(item.to).number;
+      const changes = [];
+      for (let i = line.number; i <= end; i++) {
+        const row = doc.line(i);
+        if (!row.length) continue;
+        changes.push(
+          deeper
+            ? { from: row.from, insert: "  " }
+            : {
+                from: row.from,
+                to: row.from + Math.min(2, row.text.search(/\S|$/)),
+              },
+        );
+      }
+      const change = view.state.changes(changes);
+      view.dispatch({
+        changes: change,
+        selection: EditorSelection.cursor(change.mapPos(pos, 1)),
+        scrollIntoView: true,
+        userEvent: "input.indent",
+      });
+      return true;
+    };
+  }
+  return ["Enter", "Tab", "Shift-Tab", "Backspace"].map((key) => ({
+    key,
+    run: command(key),
+  }));
+}
