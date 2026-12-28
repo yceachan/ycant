@@ -3,29 +3,57 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="referrer" content="no-referrer" />
     <title>ycant</title>
     <link rel="icon" href="/mark.svg" />
   </head>
   <body>
     <header>
-      <img src="/mark.svg" alt="ycant" width="26" height="26" />
-      <nav aria-label="文件">
-        <button id="new" title="新建 Ctrl+N">新建</button>
-        <button id="open" title="打开 Ctrl+O">打开</button>
-        <button id="save" title="保存 Ctrl+S">保存</button>
-        <button id="as" title="另存为 Ctrl+Shift+S">另存为</button>
+      <nav aria-label="文件操作">
+        <button
+          id="sidebar"
+          aria-controls="panel"
+          title="切换侧栏 Ctrl+Shift+L"
+        ></button>
+        <i></i>
+        <button id="new" title="新建 Ctrl+N"></button>
+        <button id="open" title="打开 Ctrl+O"></button>
+        <button id="save" title="保存 Ctrl+S"></button>
+        <button id="as" title="另存为 Ctrl+Shift+S"></button>
       </nav>
       <strong id="name"></strong>
       <nav aria-label="编辑">
-        <button id="undo" title="撤销 Ctrl+Z">↶</button>
-        <button id="redo" title="重做 Ctrl+Shift+Z">↷</button>
-        <button id="find" title="查找 Ctrl+F">查找</button>
-        <button id="mode" aria-pressed="false" title="切换源码 Ctrl+/">
-          源码
-        </button>
+        <button id="undo" title="撤销 Ctrl+Z"></button>
+        <button id="redo" title="重做 Ctrl+Shift+Z"></button>
+        <i></i>
+        <button id="upload" title="使用 PicGo 上传图片"></button>
+        <button id="find" title="查找 Ctrl+F"></button>
+        <button id="mode" aria-pressed="false" title="切换源码 Ctrl+/"></button>
       </nav>
     </header>
-    <main></main>
+    <div id="workspace">
+      <aside id="panel" aria-label="导航">
+        <div role="tablist" aria-label="文档导航">
+          <button id="files" role="tab" aria-controls="tree">文件</button>
+          <button id="outline" role="tab" aria-controls="headings">大纲</button>
+        </div>
+        <section role="tabpanel" id="tree" aria-labelledby="files" hidden>
+          <div class="folder-tools">
+            <button id="folder" title="打开文件夹">
+              <span>打开文件夹</span>
+            </button>
+            <button id="reload" title="刷新目录" aria-label="刷新目录"></button>
+          </div>
+          <div id="entries"></div>
+        </section>
+        <section
+          role="tabpanel"
+          id="headings"
+          aria-labelledby="outline"
+        ></section>
+      </aside>
+      <main></main>
+    </div>
     <footer>
       <span id="status" role="status"></span><span id="count"></span>
     </footer>

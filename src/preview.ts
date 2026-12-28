@@ -11,7 +11,8 @@ import {
   type Range,
   type Transaction,
 } from "@codemirror/state";
-import { parser, GFM } from "@lezer/markdown";
+import { markdown, outline, writingKeys } from "./markdown";
+import { CopyCode, highlight } from "./code";
 import type { Tree } from "@lezer/common";
 import { mount } from "pele-elk-enhance";
 import { invoke } from "@tauri-apps/api/core";
@@ -19,7 +20,6 @@ import { marked } from "marked";
 import DOMPurify from "dompurify";
 import katex from "katex";
 
-const markdown = parser.configure(GFM);
 export const toggle = StateEffect.define<boolean>();
 const refresh = StateEffect.define<null>();
 function enter(view: EditorView, pos: number) {
@@ -31,11 +31,17 @@ class Content extends WidgetType {
     readonly kind: string,
     readonly value: string,
     readonly block: boolean,
+    readonly url = "",
   ) {
     super();
   }
   eq(other: Content) {
-    return this.kind === other.kind && this.value === other.value;
+    return (
+      this.kind === other.kind &&
+      this.value === other.value &&
+      this.url === other.url &&
+      this.block === other.block
+    );
   }
   toDOM(view: EditorView) {
     const el = document.createElement(this.block ? "div" : "span");
@@ -44,9 +50,9 @@ class Content extends WidgetType {
       e.preventDefault();
       enter(view, view.posAtDOM(el));
     });
-    if (this.kind === "math")
+    if (this.kind === "math" || this.kind === "display")
       katex.render(this.value, el, {
-        displayMode: this.block,
+        displayMode: this.kind === "display",
         throwOnError: false,
         trust: false,
       });
@@ -70,34 +76,43 @@ class Content extends WidgetType {
           ALLOWED_ATTR: ["align"],
         },
       );
-    if (this.kind === "code") {
-      const pre = document.createElement("pre");
-      pre.textContent = this.value;
-      el.append(pre);
-    }
     if (this.kind === "image") {
       const label = this.value.match(/^!\[([^\]]*)\]/)?.[1] || "图片";
       el.textContent = "▧ " + label;
-      const name = this.value.match(/\]\(([^)]+)\)/)?.[1];
-      if (name && !/^(?:[a-z]+:|\/|\\)/i.test(name)) {
-        invoke<ArrayBuffer>("local_image", { name })
-          .then((data) => {
-            const img = new Image();
-            img.alt = label;
-            const url = URL.createObjectURL(new Blob([data]));
-            img.onload = () => {
-              URL.revokeObjectURL(url);
-              el.replaceChildren(img);
-              view.requestMeasure();
-            };
-            img.onerror = () => {
-              URL.revokeObjectURL(url);
-              el.title = "图片解码失败";
-            };
-            img.src = url;
-          })
-          .catch((e) => (el.title = String(e)));
-      } else el.title = "外部图片已隔离";
+      const img = new Image();
+      img.alt = label;
+      img.referrerPolicy = "no-referrer";
+      img.decoding = "async";
+      const load = (url: string, blob = false) => {
+        img.onload = () => {
+          if (blob) URL.revokeObjectURL(url);
+          if (view.dom.isConnected) {
+            el.replaceChildren(img);
+            view.requestMeasure();
+          }
+        };
+        img.onerror = () => {
+          if (blob) URL.revokeObjectURL(url);
+          el.title = "图片加载失败";
+          el.classList.add("error");
+        };
+        img.src = url;
+      };
+      const name = this.url.replace(/^<|>$/g, "");
+      if (/^https?:\/\//i.test(name)) load(name);
+      else if (name && !/^(?:[a-z]+:|\/|\\)/i.test(name)) {
+        Promise.resolve()
+          .then(() =>
+            invoke<ArrayBuffer>("local_image", {
+              name: decodeURIComponent(name),
+            }),
+          )
+          .then((data) => load(URL.createObjectURL(new Blob([data])), true))
+          .catch((e) => {
+            el.title = String(e);
+            el.classList.add("error");
+          });
+      } else el.title = "不支持的图片地址";
     }
     return el;
   }
@@ -167,12 +182,14 @@ class Diagram extends WidgetType {
 
 export function preview() {
   const diagrams = new Map<number, Diagram>();
+  let tokens = new Map<string, ReturnType<typeof highlight>>();
   let tree: Tree,
     plain = false;
   function draw(state: EditorState, tr?: Transaction) {
     const doc = state.doc;
     if (!tr || tr.docChanged) tree = markdown.parse(doc.toString());
     const dec: Range<Decoration>[] = [];
+    const nextTokens = new Map<string, ReturnType<typeof highlight>>();
     const previous = new Map<number, Diagram>();
     for (const [pos, d] of diagrams)
       previous.set(tr?.changes.mapPos(pos, 1) ?? pos, d);
@@ -191,10 +208,11 @@ export function preview() {
       kind: string,
       value: string,
       block = false,
+      url = "",
     ) => {
       dec.push(
         Decoration.replace({
-          widget: new Content(kind, value, block),
+          widget: new Content(kind, value, block, url),
           block,
         }).range(a, b),
       );
@@ -233,7 +251,41 @@ export function preview() {
                   ),
                 );
             }
-          } else if (!active && !plain) replace(from, to, "code", value, true);
+          } else {
+            const key = type + "\n" + value;
+            const spans = tokens.get(key) ?? highlight(value, type);
+            nextTokens.set(key, spans);
+            if (body)
+              for (const span of spans)
+                dec.push(
+                  span.value.range(body.from + span.from, body.from + span.to),
+                );
+            if (!plain) {
+              const start = doc.lineAt(from),
+                end = doc.lineAt(to);
+              for (let i = start.number; i <= end.number; i++) {
+                const cls =
+                  i === start.number
+                    ? " fence-start"
+                    : i === end.number
+                      ? " fence-end"
+                      : "";
+                line(doc.line(i).from, "code-line" + cls);
+              }
+              const close = node.getChildren("CodeMark")[1];
+              if (!active) {
+                hide(from, info?.from ?? start.to);
+                if (close) hide(close.from, close.to);
+              }
+              dec.push(
+                Decoration.widget({
+                  widget: new CopyCode(value),
+                  side: 1,
+                }).range(start.to),
+              );
+            }
+            return false;
+          }
           if (active && !plain)
             for (
               let i = doc.lineAt(from).number;
@@ -249,7 +301,19 @@ export function preview() {
           return false;
         }
         if (name === "Image") {
-          if (!active) replace(from, to, "image", text(from, to));
+          const url = node.getChild("URL");
+          if (
+            !state.selection.ranges.some((r) => r.from < to && r.to >= from) &&
+            url
+          )
+            replace(
+              from,
+              to,
+              "image",
+              text(from, to),
+              false,
+              text(url.from, url.to),
+            );
           return false;
         }
         if (name.startsWith("ATXHeading")) {
@@ -284,28 +348,48 @@ export function preview() {
           line(from, "quote");
           if (!selected(from, doc.lineAt(from).to)) hide(from, to);
         }
-        if (name === "ListMark" && /[-*+]/.test(text(from, to)))
-          mark(from, to, "bullet");
-        if (name === "Paragraph") {
-          const s = text(from, to);
-          for (const match of s.matchAll(
-            /\$\$([\s\S]+?)\$\$|(?<![\\$])\$([^$\n]+?)\$/g,
-          )) {
-            const a = from + match.index!,
-              b = a + match[0].length;
-            const at = tree.resolveInner(a, 1);
-            if (at.name !== "Paragraph" || selected(a, b)) continue;
-            replace(
-              a,
-              b,
-              "math",
-              match[1] ?? match[2],
-              match[1] != null && a === from && b === to,
+        if (
+          name === "ListMark" &&
+          /[-*+]/.test(text(from, to)) &&
+          text(to, to + 1) === " "
+        ) {
+          const row = doc.lineAt(from);
+          const indent = from - row.from;
+          if (!text(row.from, from).trim()) {
+            const depth = Math.floor(indent / 2);
+            dec.push(
+              Decoration.line({
+                class: "list-item depth-" + (depth % 3),
+                attributes: { style: "--indent:" + depth },
+              }).range(row.from),
             );
+            if (indent) hide(row.from, from);
+            mark(from, to, "bullet");
           }
+        }
+        if (name === "InlineMath" || name === "DisplayMath") {
+          const display = name === "DisplayMath",
+            size = display ? 2 : 1;
+          const block =
+            display &&
+            doc.lineAt(from).from === from &&
+            doc.lineAt(to).to === to;
+          const editing = state.selection.ranges.some(
+            (r) => r.from < to && r.to >= from,
+          );
+          if (!editing)
+            replace(
+              from,
+              to,
+              display ? "display" : "math",
+              text(from + size, to - size),
+              block,
+            );
+          return false;
         }
       },
     });
+    tokens = nextTokens;
     for (const d of previous.values()) d.dispose();
     return Decoration.set(dec, true);
   }
@@ -325,6 +409,11 @@ export function preview() {
   });
   return {
     field,
+    keys: writingKeys(
+      () => tree,
+      () => plain,
+    ),
+    headings: (doc: EditorState["doc"]) => outline(tree, doc),
     destroy() {
       for (const d of diagrams.values()) d.dispose();
       diagrams.clear();

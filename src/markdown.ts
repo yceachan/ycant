@@ -1,0 +1,138 @@
+import { parser, GFM } from "@lezer/markdown";
+import type { Tree } from "@lezer/common";
+import { EditorSelection, type Text } from "@codemirror/state";
+import type { Command } from "@codemirror/view";
+import type { Heading } from "./navigation";
+
+export const markdown = parser.configure([
+  GFM,
+  {
+    defineNodes: ["InlineMath", "DisplayMath"],
+    parseInline: [
+      {
+        name: "Math",
+        parse(cx, next, pos) {
+          if (next !== 36) return -1;
+          const display = cx.char(pos + 1) === 36;
+          const size = display ? 2 : 1;
+          for (let i = pos + size; i < cx.end; i++) {
+            if (cx.char(i) === 92) {
+              i++;
+              continue;
+            }
+            if (!display && cx.char(i) === 10) break;
+            if (cx.char(i) === 36 && (!display || cx.char(i + 1) === 36)) {
+              if (i === pos + size) return -1;
+              return cx.addElement(
+                cx.elt(display ? "DisplayMath" : "InlineMath", pos, i + size),
+              );
+            }
+          }
+          return -1;
+        },
+      },
+    ],
+  },
+]);
+
+export function outline(tree: Tree, doc: Text) {
+  const items: Heading[] = [];
+  tree.iterate({
+    enter({ name, from, to }) {
+      if (!/^(ATX|Setext)Heading/.test(name)) return;
+      const text = doc
+        .sliceString(from, to)
+        .replace(/^#{1,6}\s*|\s+#+\s*$|\n[=-]+\s*$/g, "")
+        .replace(/!?\[([^\]]*)\]\([^)]+\)/g, "$1")
+        .replace(/\*\*|`/g, "")
+        .trim();
+      items.push({
+        level: Number(name.at(-1)),
+        pos: from,
+        text: text || "无标题",
+      });
+    },
+  });
+  return items;
+}
+
+export function writingKeys(tree: () => Tree, plain: () => boolean) {
+  function command(action: string): Command {
+    return (view) => {
+      const { doc, selection } = view.state;
+      if (
+        plain() ||
+        view.composing ||
+        selection.ranges.length !== 1 ||
+        !selection.main.empty
+      )
+        return false;
+      const pos = selection.main.head,
+        line = doc.lineAt(pos);
+      const mark = tree().resolveInner(line.from + line.text.search(/\S|$/), 1);
+      if (
+        action === "Enter" &&
+        line.text === "$$" &&
+        pos === line.to &&
+        mark.name === "Paragraph"
+      ) {
+        view.dispatch({
+          changes: { from: pos, insert: "\n\n$$" },
+          selection: { anchor: pos + 1 },
+          scrollIntoView: true,
+        });
+        return true;
+      }
+      const m = /^( *)([-+*]) (.*)$/.exec(line.text);
+      if (!m || mark.name !== "ListMark" || pos < line.from + m[1].length + 2)
+        return false;
+      const prefix = m[1] + m[2] + " ";
+      if (action === "Enter" && m[3].trim()) {
+        view.dispatch(view.state.replaceSelection("\n" + prefix), {
+          scrollIntoView: true,
+          userEvent: "input",
+        });
+        return true;
+      }
+      if (action === "Backspace" && pos !== line.from + prefix.length)
+        return false;
+      const item = mark.parent!;
+      const deeper = action === "Tab";
+      if (deeper && !item.prevSibling) return true;
+      if (!deeper && !m[1]) {
+        if (action === "Shift-Tab") return true;
+        view.dispatch({
+          changes: { from: line.from, to: line.from + prefix.length },
+          userEvent: "delete.backward",
+        });
+        return true;
+      }
+      const end = doc.lineAt(item.to).number;
+      const changes = [];
+      for (let i = line.number; i <= end; i++) {
+        const row = doc.line(i);
+        if (!row.length) continue;
+        changes.push(
+          deeper
+            ? { from: row.from, insert: "  " }
+            : {
+                from: row.from,
+                to: row.from + Math.min(2, row.text.search(/\S|$/)),
+              },
+        );
+      }
+      const change = view.state.changes(changes);
+      view.dispatch({
+        changes: change,
+        selection: EditorSelection.cursor(change.mapPos(pos, 1)),
+        scrollIntoView: true,
+        userEvent: "input.indent",
+      });
+      return true;
+    };
+  }
+  return ["Enter", "Tab", "Shift-Tab", "Backspace"].map((key) => ({
+    key,
+    run: command(key),
+  }));
+}

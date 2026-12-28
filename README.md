@@ -1,10 +1,10 @@
 # ycant
 
-单栏 Markdown 桌面编辑器。用 Tauri 2 和系统 WebView 运行，CodeMirror 6 保存编辑状态。把光标移入公式、表格或图块即可在原处编辑源码。移出后恢复排版。Mermaid 输入未完成时保留上次成功的图，并在当前块下显示诊断。
+单栏 Markdown 桌面编辑器。用 Tauri 2 和系统 WebView 运行，CodeMirror 6 保存编辑状态。正文采用 ea.kb.io 的暖白底、橙褐色链接和衬线标题。把光标移入公式、表格或图块即可在原处编辑源码，移出后恢复排版。Mermaid 输入未完成时保留上次成功的图，并在当前块下显示诊断。
 
-## 使用
+## 写作
 
-打开应用或运行 `ycant "目录/笔记.md"`。文本使用 UTF-8，保留 BOM、未改动的换行和未知语法。保存先写入同目录临时文件，写入完成后再替换目标。
+启动应用或运行 `ycant "目录/笔记.md"`。侧栏的「文件」列出笔记所在目录，也可以点击文件夹图标切换目录。展开子目录时读取下一层，刷新按钮同步外部变动。「大纲」随正文标题更新，点击标题跳转。切换笔记前会询问是否放弃未保存的修改。
 
 | 操作 | 快捷键 |
 | --- | --- |
@@ -12,30 +12,44 @@
 | 保存、另存为 | Ctrl+S、Ctrl+Shift+S |
 | 撤销、重做 | Ctrl+Z、Ctrl+Shift+Z |
 | 查找、关闭查找 | Ctrl+F、Esc |
+| 显示或收起侧栏 | Ctrl+Shift+L |
 | 全文源码 | Ctrl+/ |
 
-支持常用标题、强调、列表、引用、代码、表格、KaTeX 和 Mermaid。图片预览限于文档目录内的位图。远程图片显示替代文字，链接保留文字和原始地址，应用不发起导航。复杂扩展语法可在源码模式编辑。
+- 行首输入 `-` 和空格开始列表。Enter 续项，Tab 将当前项及子项缩进到上一项下，Shift+Tab 提升一级。空项回车逐级退出。
+- 行内输入 `$\frac{1}{2}$`，独立一行输入 `$$ \frac{1}{2} $$` 显示居中公式。单独输入 `$$` 再回车会补齐结束标记，光标停在中间行。
+- 在代码围栏首行写语言名，例如 `c`、`rust` 或 `js`。编辑时保留语法高亮，右上角按钮复制代码正文。未知语言按纯文本显示。
+- 支持常用标题、强调、引用、表格和 Mermaid。扩展语法可切换到全文源码编辑。文件使用 UTF-8，保留 BOM、未改动的换行和未知语法。保存先写入同目录临时文件，写入完成后替换目标。
 
-## 构建
+### 图片
 
-需要 Node 22、稳定版 Rust 和系统的 Tauri 2 构建依赖。Fedora 44 使用 GCC、GTK3、WebKitGTK 4.1、OpenSSL、librsvg 的开发包及 rpm-build。Windows x64 使用 Visual Studio C++ 构建工具、MSVC Rust 和 WebView2。完整环境见 [桌面工作流](.github/workflows/desktop.yml)。
+正文支持文档目录内的相对路径位图，以及 HTTP 和 HTTPS 图片。打开含外链图片的文档会向图片服务器请求资源，不发送 Referer。加载失败时保留替代文字，点击可修改地址。Mermaid 内的链接和外部图片继续隔离。
+
+上传功能使用系统 PATH 中的 PicGo CLI 3 和已有图床配置。先用 `picgo --version` 确认工具可用。点击工具栏的上传按钮，选择图片后立即上传。粘贴剪贴板图片时会先询问。上传成功后在原光标处插入 Markdown 图片，失败时在底栏显示原因。图床凭据由 PicGo 管理。
+
+## 开发与安装
+
+需要 Node 22、稳定版 Rust 和 Tauri 2 系统依赖。Fedora 44 使用 GCC、GTK3、WebKitGTK 4.1、OpenSSL、librsvg 的开发包及 rpm-build。Windows x64 使用 Visual Studio C++ 构建工具、MSVC Rust 和 WebView2。完整依赖见[桌面工作流](.github/workflows/desktop.yml)。
+
+安装 [just](https://just.systems/) 后在仓库根目录运行以下命令。
 
 ```sh
-npm ci
-npm run tauri -- dev
-# Fedora
-npm run tauri -- build --ci --bundles rpm
-# Windows
-npm run tauri -- build --ci --bundles nsis
+just setup                  # 首次安装锁定的前端依赖
+just dev                    # 启动桌面开发窗口
+npx playwright install chromium
+just test                   # 浏览器写作流程和 Rust 文件测试
+just rpm                    # Fedora x86_64 打包
+just install                # 构建 RPM，用 sudo dnf 安装或重装当前版本
+just uninstall              # 通过 DNF 卸载
+just nsis                   # Windows x64 打包
 ```
 
-安装包输出到 `src-tauri/target/release/bundle/`。CI 附件包含安装包、SHA256SUMS 和 COMMIT。升级测试用同一份程序打包出低版本安装夹具。
+也可以用 `npm ci` 和 `npm run tauri -- dev` 直接开发。安装包在 `src-tauri/target/release/bundle/`，CI 附件包含安装包、SHA256SUMS 和 COMMIT。升级测试用同一份程序打包出低版本夹具。
 
-## 实现与测试
+## 代码入口
 
-- [main.ts](src/main.ts) 负责编辑命令和未保存保护，[document.ts](src/document.ts) 按编辑事务保留原文换行。
-- [preview.ts](src/preview.ts) 用语法树定位排版范围，按围栏位置映射保留图表实例。[Rust 后端](src-tauri/src/main.rs) 管理系统对话框、当前路径、图片范围和原子替换。
-- [引擎构建包](vendor/) 来自 [pele-elk-enhance 0.1.2 · 5d9c3e9](https://github.com/yceachan/pele-elk-enhance/commit/5d9c3e9bdfc09025022b0d29ad19c9b5f8c1665c) 的 npm pack，依赖版本及完整性由 package-lock.json 锁定。更新时重新构建、打包并安装 tgz。
-- `npx playwright install chromium` 后运行 `npm test` 验证浏览器写作流程。执行 `cargo test --release --locked --manifest-path src-tauri/Cargo.toml` 验证文件读写。安装、升级和卸载在 CI 隔离环境执行。
+- [main.ts](src/main.ts) 管理文档和编辑命令，[document.ts](src/document.ts) 按编辑事务保留原文换行。
+- [navigation.ts](src/navigation.ts) 展示文件与大纲。[markdown.ts](src/markdown.ts) 解析公式、提取标题并处理列表按键，[preview.ts](src/preview.ts) 管理排版和图表实例，[code.ts](src/code.ts) 将高亮结果映射回原文。
+- [Rust 后端](src-tauri/src/main.rs) 负责对话框、读写与本地图片。[workspace.rs](src-tauri/src/workspace.rs) 限制目录访问范围，[picgo.rs](src-tauri/src/picgo.rs) 调用上传命令。
+- [引擎构建包](vendor/) 来自 pele-elk-enhance 0.1.2 的提交 `5d9c3e9bdfc09025022b0d29ad19c9b5f8c1665c`。依赖及完整性由 package-lock.json 锁定，构建无需另行检出引擎。
 
 代码采用 [MIT](LICENSE)。引擎内 ELK Worker 的 EPL-2.0 及来源见安装资源目录内的 licenses/NOTICE、licenses/ELK-LICENSE.md。

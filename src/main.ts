@@ -17,6 +17,7 @@ import { openSearchPanel, search, searchKeymap } from "@codemirror/search";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { ask } from "@tauri-apps/plugin-dialog";
+import { navigation } from "./navigation";
 import { Source } from "./document";
 import { preview, toggle } from "./preview";
 import "katex/dist/katex.min.css";
@@ -31,6 +32,18 @@ let file = "",
   rendering: ReturnType<typeof preview>,
   plain = false,
   busy = false;
+const nav = navigation(
+  (path) => void run("entry", path),
+  (pos) => {
+    view.dispatch({
+      selection: { anchor: pos },
+      effects: EditorView.scrollIntoView(pos, { y: "start", yMargin: 24 }),
+    });
+    view.focus();
+  },
+  (e) => status(e, true),
+);
+let uploadAnchor: number | undefined;
 const dirty = () => source.text !== saved;
 function status(message = "", failed = false) {
   const title = file.split(/[\\/]/).at(-1) || "未命名";
@@ -67,17 +80,40 @@ function load(note: Note = { path: "", text: "" }) {
         keymap.of([
           ...historyKeymap,
           ...searchKeymap,
+          ...rendering.keys,
           indentWithTab,
           ...defaultKeymap,
         ]),
         rendering.field,
+        EditorView.domEventHandlers({
+          paste(event) {
+            const image = Array.from(event.clipboardData?.files ?? []).find(
+              (f) => f.type.startsWith("image/"),
+            );
+            if (!image) return false;
+            event.preventDefault();
+            void upload(image);
+            return true;
+          },
+        }),
         EditorView.updateListener.of((update) => {
           for (const tr of update.transactions) source.update(tr);
+          if (update.docChanged) {
+            if (uploadAnchor !== undefined)
+              uploadAnchor = update.changes.mapPos(uploadAnchor, 1);
+            nav.update(
+              rendering.headings(update.state.doc),
+              update.state.selection.main.head,
+            );
+          } else if (update.selectionSet)
+            nav.highlight(update.state.selection.main.head);
           if (update.docChanged || update.selectionSet) status();
         }),
       ],
     }),
   });
+  nav.current(file);
+  nav.update(rendering.headings(view.state.doc), 0);
   view.focus();
   status();
 }
@@ -98,10 +134,64 @@ async function discard() {
     }))
   );
 }
-async function run(action: string) {
+async function upload(image?: File) {
+  if (uploadAnchor !== undefined || busy) return;
+  const target = view;
+  uploadAnchor = view.state.selection.main.head;
+  get("upload").setAttribute("disabled", "");
+  try {
+    if (
+      image &&
+      !(await ask("将剪贴板图片上传到 PicGo 配置的图床并插入文档？", {
+        title: "上传图片",
+        okLabel: "上传",
+        cancelLabel: "取消",
+      }))
+    )
+      return;
+    if (target !== view) return;
+    status("正在上传图片…");
+    const args = image
+      ? {
+          image: Array.from(new Uint8Array(await image.arrayBuffer())),
+          extension: image.type.slice(6),
+        }
+      : {};
+    const address = await invoke<string | null>("upload_image", args);
+    if (target !== view) return;
+    if (address) {
+      const url = new URL(address).href
+        .replaceAll("(", "%28")
+        .replaceAll(")", "%29");
+      const insert = "![图片](" + url + ")";
+      view.dispatch({
+        changes: { from: uploadAnchor, insert },
+        selection: { anchor: uploadAnchor + insert.length },
+        scrollIntoView: true,
+        userEvent: "input",
+      });
+    }
+    status();
+    view.focus();
+  } catch (e) {
+    if (target === view) status(String(e), true);
+  } finally {
+    uploadAnchor = undefined;
+    get("upload").removeAttribute("disabled");
+  }
+}
+async function run(action: string, path?: string) {
+  if (action === "upload") return upload();
+  if (action === "sidebar") {
+    nav.toggle();
+    return;
+  }
   if (busy) return;
   busy = true;
   try {
+    if (action === "entry" && (await discard())) {
+      load(await invoke<Note>("open_entry", { path }));
+    }
     if (action === "new" && (await discard())) {
       await invoke("new_note");
       load();
@@ -119,6 +209,7 @@ async function run(action: string) {
         saveAs: action === "as",
       });
       if (path) {
+        if (file !== path) nav.current(path);
         file = path;
         saved = text;
         status();
@@ -150,12 +241,13 @@ document.addEventListener(
     if (!(e.ctrlKey || e.metaKey) || e.isComposing) return;
     const action = (
       {
+        l: e.shiftKey ? "sidebar" : undefined,
         o: "open",
         s: e.shiftKey ? "as" : "save",
         n: "new",
         "/": "mode",
         f: "find",
-      } as Record<string, string>
+      } as Record<string, string | undefined>
     )[e.key.toLowerCase()];
     if (action) {
       e.preventDefault();

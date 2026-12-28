@@ -1,4 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+mod picgo;
+mod workspace;
 use std::{
     fs,
     io::{self, Write},
@@ -9,7 +11,21 @@ use tauri::{AppHandle, State};
 use tauri_plugin_dialog::DialogExt;
 
 #[derive(Default)]
-struct Current(Mutex<Option<PathBuf>>);
+struct Current(Mutex<Workspace>);
+#[derive(Default)]
+struct Workspace {
+    file: Option<PathBuf>,
+    root: Option<PathBuf>,
+}
+impl Current {
+    fn opened(&self, path: &Path) {
+        let mut ws = self.0.lock().unwrap();
+        if !ws.root.as_ref().is_some_and(|dir| path.starts_with(dir)) {
+            ws.root = path.parent().map(Path::to_path_buf);
+        }
+        ws.file = Some(path.to_owned());
+    }
+}
 
 #[derive(serde::Serialize)]
 struct Note {
@@ -55,13 +71,13 @@ async fn open_note(
     };
     let Some(path) = path else { return Ok(None) };
     let note = read(path).map_err(|e| e.to_string())?;
-    *current.0.lock().unwrap() = Some(note.path.clone());
+    current.opened(&note.path);
     Ok(Some(note))
 }
 
 #[tauri::command]
 fn new_note(current: State<Current>) {
-    *current.0.lock().unwrap() = None
+    current.0.lock().unwrap().file = None
 }
 
 #[tauri::command]
@@ -71,7 +87,7 @@ async fn save_note(
     text: String,
     save_as: bool,
 ) -> Result<Option<PathBuf>, String> {
-    let old = current.0.lock().unwrap().clone();
+    let old = current.0.lock().unwrap().file.clone();
     let path = if save_as || old.is_none() {
         let name = old
             .as_ref()
@@ -97,7 +113,7 @@ async fn save_note(
         old.unwrap()
     };
     write(&path, &text).map_err(|e| e.to_string())?;
-    *current.0.lock().unwrap() = Some(path.clone());
+    current.opened(&path);
     Ok(Some(path))
 }
 
@@ -123,7 +139,13 @@ async fn local_image(
     current: State<'_, Current>,
     name: String,
 ) -> Result<tauri::ipc::Response, String> {
-    let note = current.0.lock().unwrap().clone().ok_or("请先保存文档")?;
+    let note = current
+        .0
+        .lock()
+        .unwrap()
+        .file
+        .clone()
+        .ok_or("请先保存文档")?;
     let data = fs::read(resolve_image(&note, &name)?).map_err(|e| e.to_string())?;
     Ok(tauri::ipc::Response::new(data))
 }
@@ -135,7 +157,10 @@ fn main() {
             open_note,
             new_note,
             save_note,
-            local_image
+            local_image,
+            workspace::folder,
+            workspace::open_entry,
+            picgo::upload_image
         ])
         .run(tauri::generate_context!())
         .expect("启动 ycant 失败");

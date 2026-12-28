@@ -50,8 +50,33 @@ try {
           window.saved = args.text;
           return args.saveAs ? "另存.md" : "测试.md";
         }
+        if (command === "plugin:dialog|message" && args.title === "上传图片")
+          return window.allowUpload ? "上传" : "取消";
         if (command === "plugin:dialog|message")
           return window.discard ? "放弃修改" : "继续编辑";
+        if (command === "folder")
+          return args.path
+            ? {
+                path: "/notes/sub",
+                entries: [
+                  {
+                    path: "/notes/sub/book.md",
+                    name: "book.md",
+                    directory: false,
+                  },
+                ],
+              }
+            : {
+                path: "/notes",
+                entries: [{ path: "/notes/sub", name: "sub", directory: true }],
+              };
+        if (command === "open_entry")
+          return { path: args.path, text: "已打开" };
+        if (command === "upload_image") {
+          if (args?.image) window.received = args;
+          if (window.badUpload) throw Error("上传失败");
+          return "https://images.example/a(b).png";
+        }
         if (command === "new_note") return;
         throw Error(command);
       },
@@ -153,6 +178,123 @@ try {
   await key("Control+n");
   await wait(".cm-placeholder");
   assert.equal(await page.locator(".diagram").count(), 0);
+  await page.keyboard.type("- ");
+  await wait(".list-item");
+  assert.equal(
+    await page
+      .locator(".list-item .bullet")
+      .evaluate((el) => getComputedStyle(el, "::before").content),
+    '"•"',
+  );
+  await page.keyboard.insertText("一级");
+  await key("Enter");
+  await key("Tab");
+  await page.keyboard.insertText("二级");
+  await key("Enter");
+  await key("Tab");
+  await page.keyboard.insertText("三级");
+  await wait(".depth-2");
+  await key("Enter");
+  await key("Shift+Tab");
+  await page.keyboard.insertText("次级");
+  await key("Enter");
+  await key("Enter");
+  await key("Enter");
+  await page.keyboard.insertText("正文");
+  await key("Control+s");
+  assert.equal(
+    await page.evaluate(() => saved),
+    "- 一级\n  - 二级\n    - 三级\n  - 次级\n正文",
+  );
+  await click("new");
+  await page.keyboard.type("$$");
+  await key("Enter");
+  await page.keyboard.insertText("\\frac{1}{2}");
+  await key("Control+End");
+  await wait(".display .katex-display");
+  await key("Control+s");
+  assert.equal(await page.evaluate(() => saved), "$$\n\\frac{1}{2}\n$$");
+  await click("new");
+  const code = 'const value = "<img>";\n// 复制';
+  await page.keyboard.insertText(
+    "# 调试\n\n## 数据\n\n分数 $\\frac{1}{2}$\n$$ \\frac{1}{2} $$\n\n```js\n" +
+      code +
+      "\n```\n\n```text\n# 跳过\n- foo\n```\n\nEnd",
+  );
+  await wait(".math .katex");
+  await wait(".display .katex-display");
+  await wait(".hljs-keyword");
+  assert.equal(await page.locator("#headings button").count(), 2);
+  assert.equal(await page.locator(".list-item").count(), 0);
+  await page.locator(".copy").first().click();
+  await wait(".copy:has-text('已复制')");
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), code);
+  await page.locator("#headings button").last().click();
+  assert.match(await page.locator("#count").innerText(), /第 3 行/);
+  await key("End");
+  await page.keyboard.insertText("源");
+  await wait("#headings button:has-text('数据源')");
+  await click("files");
+  await page.locator("#entries button").first().click();
+  await wait("#entries .note");
+  await page.evaluate(() => (window.discard = false));
+  await page.locator("#entries .note").click();
+  assert.match(await page.title(), /未命名/);
+  await page.evaluate(() => (window.discard = true));
+  await page.locator("#entries .note").click();
+  await wait(".cm-line:has-text('已打开')");
+  await click("outline");
+  await key("Control+End");
+  await page.route("https://images.example/**", (route) =>
+    route.fulfill({
+      path: "src-tauri/icons/32x32.png",
+      contentType: "image/png",
+    }),
+  );
+  await click("upload");
+  await wait(".image img");
+  await key("Control+s");
+  assert.equal(
+    await page.evaluate(() => saved),
+    "已打开![图片](https://images.example/a%28b%29.png)",
+  );
+  await click("new");
+  await page.evaluate(() => {
+    window.pasteImage = (allowed) => {
+      window.allowUpload = allowed;
+      const clipboardData = new DataTransfer();
+      clipboardData.items.add(
+        new File([new Uint8Array([1, 2, 3])], "clip.png", {
+          type: "image/png",
+        }),
+      );
+      document
+        .querySelector(".cm-content")
+        .dispatchEvent(
+          new ClipboardEvent("paste", {
+            clipboardData,
+            bubbles: true,
+            cancelable: true,
+          }),
+        );
+    };
+    pasteImage(false);
+  });
+  await page.waitForFunction(() => !document.querySelector("#upload").disabled);
+  assert.equal(await page.evaluate(() => window.received), undefined);
+  await page.evaluate(() => pasteImage(true));
+  await wait(".image img");
+  assert.deepEqual(await page.evaluate(() => window.received), {
+    image: [1, 2, 3],
+    extension: "png",
+  });
+  await page.evaluate(() => (window.badUpload = true));
+  await click("upload");
+  await wait("#status.error");
+  assert.match(await page.locator("#status").innerText(), /上传失败/);
+  console.log(
+    "Nested lists, math, outline, file navigation, code copy and upload passed",
+  );
   assert.deepEqual(errors, []);
   console.log(
     "Round trip, diagrams, IME, clipboard, history, find, cursor, scroll and save errors passed",
