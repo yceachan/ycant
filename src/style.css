@@ -544,6 +544,62 @@ div.preview {
 .katex-display {
   margin: 0.65em 0;
 }
+.math-source,
+.math-delimiter {
+  font-family: var(--mono);
+}
+.math-source {
+  color: #9322b2;
+}
+.math-delimiter {
+  color: #948578;
+}
+.preview.math-error {
+  background: #fff176;
+  color: #b21a11;
+  overflow-wrap: anywhere;
+}
+.cm-editor .cm-tooltip.math-tip {
+  pointer-events: none;
+  color: white;
+  background: #090909;
+  border: 0;
+  border-radius: 5px;
+  box-shadow: 0 2px 6px #0002;
+  font: 16px/1.35 var(--serif);
+  max-width: min(90vw, 540px);
+}
+.cm-editor:not(.cm-focused) .math-tip {
+  visibility: hidden;
+}
+.math-tip::before {
+  content: "";
+  position: absolute;
+  left: clamp(11px, var(--pointer, 50%), 100% - 11px);
+  top: 0;
+  width: 11px;
+  height: 11px;
+  background: inherit;
+  transform: translate(-50%, -50%) rotate(45deg);
+}
+.math-tip.cm-tooltip-above::before {
+  top: 100%;
+}
+.math-tip > div {
+  position: relative;
+  padding: 8px 12px;
+  min-width: 48px;
+  max-height: 38vh;
+  overflow: auto;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.math-tip .katex-display {
+  margin: 0;
+}
+.math-tip .math-error {
+  color: #ff645a;
+}
 .diagram {
   position: relative;
   padding: 26px 0 8px;

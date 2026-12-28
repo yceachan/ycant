@@ -79,15 +79,20 @@ export function navigation(
       String(Math.round((panel.offsetWidth / innerWidth) * 100)),
     );
   }).observe(panel);
-  const show = (visible: boolean) => {
-    panel.hidden = !visible;
-    get("sidebar").setAttribute("aria-expanded", String(visible));
+  let expandedPanel = !narrow.matches;
+  const show = () => {
+    panel.hidden =
+      !expandedPanel || (get("tree").hidden && get("outline").hidden);
+    get("sidebar").setAttribute("aria-expanded", String(!panel.hidden));
   };
-  show(!narrow.matches);
-  narrow.onchange = () => show(!narrow.matches);
+  const setExpanded = (expanded: boolean) => {
+    expandedPanel = expanded;
+    show();
+  };
+  narrow.onchange = () => setExpanded(!narrow.matches);
   function tab(files: boolean) {
     get("tree").hidden = !files;
-    get("headings").hidden = files;
+    get("headings").hidden = files || get("outline").hidden;
     for (const id of ["files", "outline"]) {
       const button = get(id),
         active = (id === "files") === files;
@@ -101,7 +106,10 @@ export function navigation(
     get(id).onmousedown = (event) => event.preventDefault();
     get(id).onclick = () => tab(id === "files");
     get(id).onkeydown = (e) => {
-      if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+      if (
+        !get("outline").hidden &&
+        (e.key === "ArrowLeft" || e.key === "ArrowRight")
+      ) {
         const other = get(id === "files" ? "outline" : "files");
         other.click();
         other.focus();
@@ -109,7 +117,7 @@ export function navigation(
     };
   }
   document.querySelector("main")!.addEventListener("pointerdown", () => {
-    if (narrow.matches) show(false);
+    if (narrow.matches) setExpanded(false);
   });
   const root = get("entries");
   let file = "",
@@ -157,7 +165,7 @@ export function navigation(
         if (entry.path === file) row.setAttribute("aria-current", "page");
         row.onclick = () => {
           if (entry.path !== file) open(entry.path);
-          if (narrow.matches) show(false);
+          if (narrow.matches) setExpanded(false);
         };
       }
     }
@@ -209,7 +217,7 @@ export function navigation(
     label.textContent = label.title = h.text;
     label.onclick = () => {
       jump(h.pos);
-      if (narrow.matches) show(false);
+      if (narrow.matches) setExpanded(false);
     };
     row.append(label);
     labels.push(label);
@@ -239,7 +247,9 @@ export function navigation(
 
   return {
     toggle() {
-      show(panel.hidden);
+      const opening = panel.hidden;
+      if (opening && !headings.length) tab(true);
+      setExpanded(opening);
     },
     current(path: string) {
       file = path;
@@ -254,7 +264,9 @@ export function navigation(
       headings = items;
       labels = [];
       list.replaceChildren();
-      if (!items.length) list.textContent = "暂无标题";
+      get("outline").hidden = !items.length;
+      list.hidden = !items.length || !get("tree").hidden;
+      show();
       const stack = [{ level: 0, group: list }];
       for (const [i, h] of items.entries()) {
         while (stack.at(-1)!.level >= h.level) stack.pop();

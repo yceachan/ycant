@@ -112,7 +112,8 @@ try {
   await wait(".editing");
   await page.locator(".editing").filter({ hasText: "alpha" }).click();
   await key("End");
-  await page.keyboard.insertText("[");
+  await page.keyboard.type("[");
+  await key("Delete"); // Remove the paired ] to leave an unfinished node.
   await wait(".diagnostic:not(:empty)");
   assert.equal(await page.locator("[data-node=beta]").count(), 1);
   await page.keyboard.insertText("中文]");
@@ -192,6 +193,15 @@ try {
   await key("Control+n");
   await wait(".cm-placeholder");
   assert.equal(await page.locator(".diagram").count(), 0);
+  assert.equal(await page.locator("#panel").isVisible(), false);
+  await page.keyboard.type("# ");
+  assert.equal(await page.locator("#panel").isVisible(), false);
+  await page.keyboard.type("Test");
+  await wait(".outline-label");
+  await key("Control+a");
+  await key("Backspace");
+  assert.equal(await page.locator("#panel").isVisible(), false);
+  assert.equal(await page.locator("#headings").textContent(), "");
   await page.keyboard.type("- ");
   await wait(".list-item");
   assert.equal(
@@ -221,9 +231,56 @@ try {
     "- 一级\n  - 二级\n    - 三级\n  - 次级\n正文",
   );
   await click("new");
+  await page.keyboard.type("([");
+  assert.equal(await page.locator(".cm-content").innerText(), "([])");
+  await key("Backspace");
+  await page.keyboard.type("x)");
+  await page.keyboard.insertText("（");
+  assert.equal(await page.locator(".cm-content").innerText(), "(x)（）");
+  await page.keyboard.insertText("文");
+  await page.keyboard.insertText("）");
+  await click("save");
+  assert.equal(await page.evaluate(() => saved), "(x)（文）");
+  await click("new");
+  await page.keyboard.type("$\\frac{");
+  await wait(".math-tip .math-error");
+  assert.equal(
+    await page.locator(".math-tip").textContent(),
+    "Error: Missing argument for \\frac",
+  );
+  await key("End");
+  await wait(".math.math-error");
+  assert.equal(await page.locator(".math-tip").count(), 0);
+  await click("save");
+  assert.equal(await page.evaluate(() => saved), "$\\frac{}$");
+  await page.locator(".math-error").click();
+  await wait(".math-tip .math-error");
+  await key("End");
+  await key("ArrowLeft");
+  await key("ArrowLeft");
+  await page.keyboard.type("1");
+  await key("ArrowRight");
+  await page.keyboard.type("{2");
+  await wait(".math-tip .mfrac");
+  const tip = await page.locator(".math-tip").boundingBox();
+  const formula = await page.locator(".math-source").boundingBox();
+  assert.ok(tip.y > formula.y + formula.height);
+  assert.ok(
+    Math.abs(tip.x + tip.width / 2 - formula.x - formula.width / 2) < 3,
+  );
+  await click("mode");
+  assert.equal(await page.locator(".math-tip").count(), 0);
+  await click("mode");
+  await wait(".math-tip .mfrac");
+  await key("End");
+  await wait(".math .mfrac");
+  await click("save");
+  assert.equal(await page.evaluate(() => saved), "$\\frac{1}{2}$");
+  await click("new");
   await page.keyboard.type("$$");
   await key("Enter");
   await page.keyboard.insertText("\\frac{1}{2}");
+  await wait(".math-tip .katex-display");
   await key("Control+End");
   await wait(".display .katex-display");
   await key("Control+s");
@@ -257,7 +314,8 @@ try {
   await page.evaluate(() => (window.discard = true));
   await page.locator("#entries .note").click();
   await wait(".cm-line:has-text('已打开')");
-  await click("outline");
+  assert.equal(await page.locator("#outline").isVisible(), false);
+  assert.equal(await page.locator("#files").isVisible(), true);
   await key("Control+End");
   await page.route("https://images.example/**", (route) =>
     route.fulfill({
@@ -335,7 +393,6 @@ try {
   await page.mouse.up();
   await click("files");
   assert.equal(await width(), oldWidth + 100);
-  await click("outline");
   await page.locator("#splitter").focus();
   await key("ArrowLeft");
   assert.equal(await width(), oldWidth + 84);
@@ -364,6 +421,7 @@ try {
   ].join("\r\n");
   await page.evaluate((text) => (window.saved = text), images);
   await click("open");
+  await click("outline");
   await page.locator(".link.editable").click();
   await page.keyboard.insertText("new.md");
   await key("Enter");

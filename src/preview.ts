@@ -1,13 +1,16 @@
 import {
   Decoration,
   EditorView,
+  showTooltip,
+  tooltips,
+  type Tooltip,
   WidgetType,
   type DecorationSet,
 } from "@codemirror/view";
 import {
   StateField,
   StateEffect,
-  type EditorState,
+  EditorState,
   type Range,
   type Transaction,
 } from "@codemirror/state";
@@ -19,7 +22,7 @@ import { mount } from "pele-elk-enhance";
 import { invoke } from "@tauri-apps/api/core";
 import { marked } from "marked";
 import DOMPurify from "dompurify";
-import katex from "katex";
+import { mathTooltip, renderMath } from "./math";
 
 export const toggle = StateEffect.define<boolean>();
 const refresh = StateEffect.define<null>();
@@ -53,15 +56,12 @@ class Content extends WidgetType {
     if (this.kind !== "image")
       el.addEventListener("mousedown", (e) => {
         e.preventDefault();
-        enter(view, view.posAtDOM(el));
+        const size = this.kind === "math" ? 1 : this.kind === "display" ? 2 : 0;
+        enter(view, view.posAtDOM(el) + size);
       });
     if (this.kind === "alert-title") el.textContent = this.value;
     if (this.kind === "math" || this.kind === "display")
-      katex.render(this.value, el, {
-        displayMode: this.kind === "display",
-        throwOnError: false,
-        trust: false,
-      });
+      renderMath(el, this.value, this.kind === "display");
     if (this.kind === "table")
       el.innerHTML = DOMPurify.sanitize(
         marked.parse(this.value, { async: false }),
@@ -227,6 +227,7 @@ export function preview() {
       links = destinations(tree, doc);
     }
     const dec: Range<Decoration>[] = [];
+    let tooltip: Tooltip | null = null;
     const nextTokens = new Map<string, ReturnType<typeof highlight>>();
     const previous = new Map<number, Diagram>();
     for (const [pos, d] of diagrams)
@@ -504,26 +505,29 @@ export function preview() {
             display &&
             doc.lineAt(from).from === from &&
             doc.lineAt(to).to === to;
-          const editing = state.selection.ranges.some(
-            (r) => r.from < to && r.to >= from,
-          );
-          if (!editing)
-            replace(
-              from,
-              to,
-              display ? "display" : "math",
-              text(from + size, to - size),
-              block,
-            );
+          const source = text(from + size, to - size);
+          const range = state.selection.main;
+          if (!state.selection.ranges.some((r) => r.from < to && r.to > from)) {
+            replace(from, to, display ? "display" : "math", source, block);
+          } else if (range.from > from && range.to < to) {
+            mark(from, from + size, "math-delimiter");
+            mark(from + size, to - size, "math-source");
+            mark(to - size, to, "math-delimiter");
+            if (source.trim())
+              tooltip = mathTooltip(from, to, range.head, source, display);
+          }
           return false;
         }
       },
     });
     tokens = nextTokens;
     for (const d of previous.values()) d.dispose();
-    return Decoration.set(dec, true);
+    return { decorations: Decoration.set(dec, true), tooltip };
   }
-  const field = StateField.define<DecorationSet>({
+  const field = StateField.define<{
+    decorations: DecorationSet;
+    tooltip: Tooltip | null;
+  }>({
     create: (s) => draw(s),
     update(value, tr) {
       for (const e of tr.effects) if (e.is(toggle)) plain = e.value;
@@ -535,7 +539,35 @@ export function preview() {
         return value;
       return draw(tr.state, tr);
     },
-    provide: (f) => EditorView.decorations.from(f),
+    provide: (f) => [
+      EditorState.languageData.of((state, pos) => {
+        const brackets = ["(", "[", "{", "（", "【", "《", "「", "『"];
+        const node = tree.resolveInner(pos, -1);
+        if (
+          !plain &&
+          pos >= header.length &&
+          state.sliceDoc(pos - 1, pos) !== "\\" &&
+          !["CodeText", "InlineCode", "FencedCode", "CodeBlock"].includes(
+            node.name,
+          ) &&
+          node.parent?.name !== "FencedCode"
+        )
+          brackets.push("$");
+        return [
+          {
+            closeBrackets: {
+              brackets,
+              before: ")]}）】》」』:;>,.，。；：！？$",
+            },
+          },
+        ];
+      }),
+      EditorView.decorations.from(f, (value) => value.decorations),
+      showTooltip.from(f, (value) => value.tooltip),
+      tooltips({
+        tooltipSpace: (view) => view.scrollDOM.getBoundingClientRect(),
+      }),
+    ],
   });
   return {
     field,

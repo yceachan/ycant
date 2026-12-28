@@ -55,10 +55,11 @@ export function outline(tree: Tree, doc: Text) {
         .replace(/!?\[([^\]]*)\]\([^)]+\)/g, "$1")
         .replace(/\*\*|`/g, "")
         .trim();
+      if (!text) return;
       items.push({
         level: Number(name.at(-1)),
         pos: from,
-        text: text || "无标题",
+        text,
       });
     },
   });
