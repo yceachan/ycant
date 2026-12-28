@@ -480,7 +480,12 @@ try {
       .replace("updated.jpg", "https://images.example/updated.jpg")
       .replace("ref.gif", "https://images.example/ref.gif"),
   );
-  await click("undo");
+  assert.match(
+    await page.locator("#upload-message").innerText(),
+    /成功上传 3 张图片，替换 4 处地址，1 张失败/,
+  );
+  await click("undo-upload");
+  assert.equal(await page.locator("#upload-notice").isVisible(), false);
   await click("save");
   assert.equal(await page.evaluate(() => saved), changed);
 

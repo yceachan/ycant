@@ -61,7 +61,7 @@ export function imageMenu(
     ".preview.image",
   );
   if (!el) return;
-  const at = view.posAtDOM(el);
+  const at = Number(el.dataset.start);
   const item = Array.from(links).find((d) => d.image && d.from === at);
   if (!item) return;
   const doc = view.state.doc;

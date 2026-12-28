@@ -68,14 +68,10 @@ class Contents extends WidgetType {
   }
 }
 class Content extends WidgetType {
-  ignoreEvent(event: Event) {
-    return this.kind !== "image" || event.type !== "mousedown";
-  }
   constructor(
     readonly kind: string,
     readonly value: string,
     readonly block: boolean,
-    readonly url = "",
   ) {
     super();
   }
@@ -83,14 +79,13 @@ class Content extends WidgetType {
     return (
       this.kind === other.kind &&
       this.value === other.value &&
-      this.url === other.url &&
       this.block === other.block
     );
   }
   toDOM(view: EditorView) {
     const el = document.createElement(this.block ? "div" : "span");
     el.className = "preview " + this.kind;
-    if (this.kind !== "image" && this.kind !== "task")
+    if (this.kind !== "task")
       el.addEventListener("mousedown", (e) => {
         e.preventDefault();
         const size = this.kind === "math" ? 1 : this.kind === "display" ? 2 : 0;
@@ -114,51 +109,90 @@ class Content extends WidgetType {
     if (this.kind === "alert-title") el.textContent = this.value;
     if (this.kind === "math" || this.kind === "display")
       renderMath(el, this.value, this.kind === "display");
-    if (this.kind === "image") {
-      const label =
-        this.value.match(/^!\[([^\]]*)\]/)?.[1] ||
-        this.value.match(/\salt=["']([^"']*)["']/i)?.[1] ||
-        "图片";
-      el.title = "点击编辑图片地址";
-      el.textContent = "▧ " + label;
-      const img = new Image();
-      img.alt = label;
-      const width = this.value.match(/^<img\b.*?\swidth=["']?(\d+)/i)?.[1];
-      if (width) img.width = Number(width);
-      img.referrerPolicy = "no-referrer";
-      img.decoding = "async";
-      const load = (url: string, blob = false) => {
-        img.onload = () => {
-          if (blob) URL.revokeObjectURL(url);
-          if (view.dom.isConnected) {
-            el.replaceChildren(img);
-            view.requestMeasure();
-          }
-        };
-        img.onerror = () => {
-          if (blob) URL.revokeObjectURL(url);
-          el.title = "图片加载失败";
-          el.classList.add("error");
-        };
-        img.src = url;
-      };
-      const name = this.url;
-      if (/^https?:\/\//i.test(name)) load(name);
-      else if (localImage(name)) {
-        Promise.resolve()
-          .then(() =>
-            invoke<ArrayBuffer>("local_image", {
-              name: decodeURIComponent(name),
-            }),
-          )
-          .then((data) => load(URL.createObjectURL(new Blob([data])), true))
-          .catch((e) => {
-            el.title = String(e);
-            el.classList.add("error");
-          });
-      } else el.title = "不支持的图片地址";
-    }
     return el;
+  }
+}
+
+class ImagePreview extends WidgetType {
+  private el?: HTMLSpanElement;
+  private view?: EditorView;
+  private source = "";
+  private url = "";
+  private start = 0;
+  private editing = false;
+
+  ignoreEvent(event: Event) {
+    return event.type !== "mousedown";
+  }
+  update(
+    start: number,
+    source: string,
+    url: string,
+    editing: boolean,
+    hold: boolean,
+  ) {
+    this.start = start;
+    this.editing = editing;
+    if (this.el) this.position(this.el);
+    // Keep the last committed image while the address is being typed.
+    if ((hold && this.source) || (source === this.source && url === this.url))
+      return;
+    this.source = source;
+    this.url = url;
+    if (this.el) this.load(this.el);
+  }
+  private position(el: HTMLElement) {
+    el.dataset.start = String(this.start);
+    el.classList.toggle("image-editing", this.editing);
+  }
+  toDOM(view: EditorView) {
+    this.view = view;
+    if (!this.el) {
+      this.el = document.createElement("span");
+      this.el.className = "preview image";
+      this.position(this.el);
+      this.load(this.el);
+    }
+    return this.el;
+  }
+  private load(el: HTMLElement) {
+    const { source, url } = this;
+    const label =
+      source.match(/^!\[([^\]]*)\]/)?.[1] ||
+      source.match(/\salt=["']([^"']*)["']/i)?.[1] ||
+      "图片";
+    const img = new Image();
+    img.alt = label;
+    const width = source.match(/^<img\b.*?\swidth=["']?(\d+)/i)?.[1];
+    if (width) img.width = Number(width);
+    img.referrerPolicy = "no-referrer";
+    img.decoding = "async";
+    const show = (error?: string) => {
+      if (source !== this.source || url !== this.url) return;
+      el.title = error || "点击编辑图片地址";
+      el.classList.toggle("error", !!error);
+      el.replaceChildren(error ? "▧ " + label : img);
+      if (el.isConnected) this.view?.requestMeasure();
+    };
+    if (!el.firstChild) el.textContent = "▧ " + label;
+    const load = (src: string, blob = false) => {
+      const done = (error?: string) => {
+        if (blob) URL.revokeObjectURL(src);
+        show(error);
+      };
+      img.onload = () => done();
+      img.onerror = () => done("图片加载失败");
+      img.src = src;
+    };
+    if (/^https?:\/\//i.test(url)) load(url);
+    else if (localImage(url)) {
+      Promise.resolve()
+        .then(() =>
+          invoke<ArrayBuffer>("local_image", { name: decodeURIComponent(url) }),
+        )
+        .then((data) => load(URL.createObjectURL(new Blob([data])), true))
+        .catch((e) => show(String(e)));
+    } else show("不支持的图片地址");
   }
 }
 class FoldCode extends WidgetType {
@@ -291,7 +325,8 @@ class Diagram extends WidgetType {
 export function preview(follow: (address: string) => void) {
   let links: Map<number, Destination>;
   // Several references can share one definition. Remember which one was clicked.
-  let editingReference: number | undefined;
+  let editingReference: Destination | undefined;
+  const images = new Map<number, ImagePreview>();
   const diagrams = new Map<number, Diagram>();
   const fences = new Map<number, number>();
   let tokens = new Map<string, ReturnType<typeof highlight>>();
@@ -310,8 +345,28 @@ export function preview(follow: (address: string) => void) {
       links = destinations(tree, doc);
     }
     if (editingReference !== undefined && tr) {
-      editingReference = tr.changes.mapPos(editingReference);
-      const url = links.get(editingReference)?.url;
+      const old = editingReference;
+      const from = tr.changes.mapPos(old.from);
+      editingReference = links.get(from);
+      // A space or an unmatched parenthesis can temporarily break Markdown.
+      // Keep the preview anchored to this edit, outside the upload index.
+      if (
+        !editingReference &&
+        old.image &&
+        old.url.from > old.from &&
+        old.url.to < old.to
+      ) {
+        editingReference = {
+          from,
+          to: tr.changes.mapPos(old.to),
+          image: true,
+          url: {
+            from: tr.changes.mapPos(old.url.from, -1),
+            to: tr.changes.mapPos(old.url.to, 1),
+          },
+        };
+      }
+      const url = editingReference?.url;
       const range = state.selection.main;
       if (
         plain ||
@@ -325,6 +380,10 @@ export function preview(follow: (address: string) => void) {
     const dec: Range<Decoration>[] = [];
     let tooltip: Tooltip | null = null;
     const nextTokens = new Map<string, ReturnType<typeof highlight>>();
+    const previousImages = new Map<number, ImagePreview>();
+    for (const [pos, image] of images)
+      previousImages.set(tr?.changes.mapPos(pos, 1) ?? pos, image);
+    images.clear();
     const previous = new Map<number, Diagram>();
     for (const [pos, d] of diagrams)
       previous.set(tr?.changes.mapPos(pos, 1) ?? pos, d);
@@ -344,11 +403,10 @@ export function preview(follow: (address: string) => void) {
       kind: string,
       value: string,
       block = false,
-      url = "",
     ) => {
       dec.push(
         Decoration.replace({
-          widget: new Content(kind, value, block, url),
+          widget: new Content(kind, value, block),
           block,
         }).range(a, b),
       );
@@ -543,20 +601,47 @@ export function preview(follow: (address: string) => void) {
         }
         if (name === "Image" || name === "HTMLTag" || name === "HTMLBlock") {
           for (let pos = from; pos < to;) {
-            const image = links.get(pos);
+            const image =
+              links.get(pos) ??
+              (editingReference?.from === pos ? editingReference : undefined);
             if (!image) break;
             const { from: start, to: end, url } = image;
-            if (
-              !state.selection.ranges.some((r) => r.from < end && r.to > start)
-            )
-              replace(
-                start,
-                end,
-                "image",
-                text(start, end),
-                false,
-                text(url.from, url.to),
-              );
+            const row = doc.lineAt(start);
+            // Lazy Markdown continuation lines can belong to a list even
+            // when their source has no leading spaces.
+            let item = node.parent;
+            while (item && item.name !== "ListItem") item = item.parent;
+            if (item && !text(row.from, start).trim()) {
+              const parent = doc.lineAt(item.from);
+              const indent = item.from - parent.from;
+              if (/^ *[-+*] /.test(parent.text)) {
+                dec.push(
+                  Decoration.line({
+                    class: "list-image",
+                    attributes: { style: "--indent:" + Math.floor(indent / 2) },
+                  }).range(row.from),
+                );
+                mark(row.from, start, "image-indent");
+              }
+            }
+            const editing = state.selection.ranges.some(
+              (r) => r.from < end && r.to > start,
+            );
+            const widget = previousImages.get(start) ?? new ImagePreview();
+            images.set(start, widget);
+            widget.update(
+              start,
+              text(start, end),
+              text(url.from, url.to),
+              editing,
+              editing ||
+                ((url.from < start || url.to > end) &&
+                  selected(url.from, url.to)),
+            );
+            if (editing) {
+              mark(start, end, "image-source");
+              dec.push(Decoration.widget({ widget, side: 1 }).range(end));
+            } else dec.push(Decoration.replace({ widget }).range(start, end));
             if (name !== "HTMLBlock") break;
             pos = end + text(end, to).search(/\S|$/);
           }
@@ -667,8 +752,8 @@ export function preview(follow: (address: string) => void) {
                 attributes: { style: "--indent:" + depth },
               }).range(row.from),
             );
-            if (indent) hide(from - indent, from);
-            mark(from, to, "bullet");
+            // Keep indentation in the editable text run for pointer hit testing.
+            mark(from - indent, to, "bullet");
           }
         }
         if (name === "InlineMath" || name === "DisplayMath") {
@@ -786,7 +871,7 @@ export function preview(follow: (address: string) => void) {
           follow(view.state.sliceDoc(link.url.from, link.url.to));
           return true;
         }
-        editingReference = link.from;
+        editingReference = link;
         event.preventDefault();
         view.dispatch({
           selection: { anchor: link.url.from, head: link.url.to },
@@ -806,7 +891,8 @@ export function preview(follow: (address: string) => void) {
             if (
               range.from >= url.from &&
               range.to <= url.to &&
-              (editingReference === from || (url.from > from && url.to < to))
+              (editingReference?.from === from ||
+                (url.from > from && url.to < to))
             ) {
               enter(view, to);
               return true;
@@ -824,6 +910,7 @@ export function preview(follow: (address: string) => void) {
     destroy() {
       for (const d of diagrams.values()) d.dispose();
       diagrams.clear();
+      images.clear();
     },
   };
 }

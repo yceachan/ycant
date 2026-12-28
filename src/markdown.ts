@@ -128,6 +128,23 @@ export function writingKeys(tree: () => Tree, plain: () => boolean) {
       )
         return false;
       const prefix = m[1] + m[2] + " " + (m[3] ?? "");
+      if (action === "Shift-Enter") {
+        view.dispatch(view.state.replaceSelection("\n" + m[1] + "  "), {
+          scrollIntoView: true,
+          userEvent: "input",
+        });
+        return true;
+      }
+      if (action === "Escape") {
+        if (m[4].trim()) return false;
+        const from = line.from + m[1].length;
+        view.dispatch({
+          changes: { from, to: line.to },
+          selection: { anchor: from },
+          userEvent: "delete.backward",
+        });
+        return true;
+      }
       if (action === "Enter" && m[4].trim()) {
         let number = Number.parseInt(m[2], 10);
         const marker = Number.isNaN(number)
@@ -195,7 +212,14 @@ export function writingKeys(tree: () => Tree, plain: () => boolean) {
       return true;
     };
   }
-  return ["Enter", "Tab", "Shift-Tab", "Backspace"].map((key) => ({
+  return [
+    "Enter",
+    "Shift-Enter",
+    "Escape",
+    "Tab",
+    "Shift-Tab",
+    "Backspace",
+  ].map((key) => ({
     key,
     run: command(key),
   }));

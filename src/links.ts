@@ -58,6 +58,8 @@ export function destinations(tree: Tree, doc: Text) {
         url = node.getChild("URL");
       if (url) {
         links.set(from, { from, to, image, url: address(url) });
+      } else if (image && doc.sliceString(to - 2, to) === "()") {
+        links.set(from, { from, to, image, url: { from: to - 1, to: to - 1 } });
       } else {
         const id = node.getChild("LinkLabel");
         const close = node.getChildren("LinkMark")[1];

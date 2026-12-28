@@ -13,6 +13,7 @@ import {
   defaultKeymap,
   history,
   historyKeymap,
+  isolateHistory,
   undo,
   redo,
   indentWithTab,
@@ -109,6 +110,32 @@ const nav = navigation(
 );
 type Job = { pos: number; id: string; retry?: () => void };
 const pending = new Set<Job>();
+const notice = get("upload-notice");
+let noticeTimer: number;
+function hideNotice() {
+  clearTimeout(noticeTimer);
+  notice.hidden = true;
+}
+function uploadNotice(text: string, running = false, canUndo = false) {
+  clearTimeout(noticeTimer);
+  notice.hidden = false;
+  get("upload-message").textContent = text;
+  get("upload-progress").hidden = !running;
+  get("undo-upload").hidden = !canUndo;
+  get("close-notice").hidden = running;
+  if (!running) noticeTimer = window.setTimeout(hideNotice, 6500);
+}
+function progress(index: number, total: number) {
+  const message = `正在上传图片 ${index}/${total}…`;
+  uploadNotice(message, true);
+  status(message);
+}
+get("close-notice").onclick = hideNotice;
+get("undo-upload").onclick = () => {
+  undo(view);
+  view.focus();
+  hideNotice();
+};
 function uploadButtons() {
   const running = Array.from(pending).some((job) => !job.retry);
   get("cancel-upload").hidden = !running;
@@ -117,6 +144,7 @@ function uploadButtons() {
     get(id).toggleAttribute("disabled", running);
 }
 function clearUploads() {
+  hideNotice();
   for (const job of pending)
     if (job.id && !job.retry)
       void invoke("cancel_upload", { id: job.id }).catch((e) =>
@@ -126,6 +154,7 @@ function clearUploads() {
   uploadButtons();
 }
 get("cancel-upload").onclick = () => {
+  hideNotice();
   for (const job of pending)
     if (!job.retry) {
       pending.delete(job);
@@ -344,6 +373,13 @@ function load(note: Note = { path: "", text: "" }, state?: Snapshot) {
           ...searchKeymap,
           ...closeBracketsKeymap,
           ...rendering.keys,
+          {
+            key: "Escape",
+            run() {
+              focusMode(false);
+              return false;
+            },
+          },
           indentWithTab,
           ...defaultKeymap,
         ]),
@@ -376,6 +412,8 @@ function load(note: Note = { path: "", text: "" }, state?: Snapshot) {
           for (const tr of update.transactions)
             if (!tr.isUserEvent("reload")) source.update(tr);
           if (update.docChanged) {
+            // Once another edit reaches history, undo would target that edit.
+            get("undo-upload").hidden = true;
             if (
               conflict !== undefined &&
               (!dirty() || source.text === conflict)
@@ -519,8 +557,9 @@ async function upload(pos: number, files?: File[], job: Job = { pos, id: "" }) {
       ];
     }
     const failed: File[] = [];
+    let lastInsert;
     for (const [i, image] of files.entries()) {
-      status(`正在上传图片 ${i + 1}/${files.length}…`);
+      progress(i + 1, files.length);
       try {
         const bytes = new Uint8Array(await image.arrayBuffer());
         if (!pending.has(job)) return;
@@ -537,8 +576,10 @@ async function upload(pos: number, files?: File[], job: Job = { pos, id: "" }) {
           changes: { from: job.pos, insert },
           selection: follow ? { anchor: job.pos + insert.length } : undefined,
           scrollIntoView: follow,
-          userEvent: "input",
+          annotations: isolateHistory.of("full"),
+          userEvent: "input.upload",
         });
+        lastInsert = view.state.doc;
       } catch (e) {
         if (!pending.has(job)) return;
         failed.push(image);
@@ -549,6 +590,15 @@ async function upload(pos: number, files?: File[], job: Job = { pos, id: "" }) {
       job.retry = () => void upload(job.pos, failed, job);
       if (files.length > 1) status(`${failed.length} 张上传失败，可重试`, true);
     } else status();
+    const count = files.length - failed.length;
+    uploadNotice(
+      (count ? `成功上传 ${count} 张图片` : "") +
+        (failed.length
+          ? `${count ? "，" : ""}${failed.length} 张失败，可重试`
+          : ""),
+      false,
+      count === 1 && view.state.doc === lastInsert,
+    );
   } catch (e) {
     if (pending.has(job)) status(String(e), true);
   } finally {
@@ -579,9 +629,7 @@ async function uploadAll() {
   uploadButtons();
   try {
     for (const name of names) {
-      status(
-        `正在上传图片 ${uploaded.size + failed.length + 1}/${names.size}…`,
-      );
+      progress(uploaded.size + failed.length + 1, names.size);
       try {
         job.id = crypto.randomUUID();
         const address = await invoke<string>("upload_local_image", {
@@ -593,7 +641,10 @@ async function uploadAll() {
         failed.push(name + " · " + String(e));
       }
       if (!pending.has(job)) return;
-      if (path !== file) return status("文档路径已更改，已停止上传", true);
+      if (path !== file) {
+        hideNotice();
+        return status("文档路径已更改，已停止上传", true);
+      }
     }
     // Read fresh syntax ranges so edits made during upload are preserved.
     const changes = [];
@@ -601,7 +652,18 @@ async function uploadAll() {
       const insert = uploaded.get(name);
       if (insert) changes.push({ from, to, insert });
     }
-    if (changes.length) view.dispatch({ changes, userEvent: "input.upload" });
+    if (changes.length)
+      view.dispatch({
+        changes,
+        annotations: isolateHistory.of("full"),
+        userEvent: "input.upload",
+      });
+    uploadNotice(
+      `成功上传 ${uploaded.size} 张图片，替换 ${changes.length} 处地址` +
+        (failed.length ? `，${failed.length} 张失败` : ""),
+      false,
+      changes.length > 0,
+    );
     status(
       `已上传 ${uploaded.size} 张，更新 ${changes.length} 处` +
         (failed.length
@@ -832,7 +894,7 @@ document.addEventListener(
   "keydown",
   (e) => {
     if (!document.querySelector("dialog[open]")) {
-      if (e.key === "Escape") focusMode(false);
+      if (e.key === "Escape" && !view.hasFocus) focusMode(false);
       if (e.key === "F8" || e.key === "F11") {
         e.preventDefault();
         void run(e.key === "F8" ? "focus" : "fullscreen");

@@ -145,6 +145,47 @@ try {
   await key("Shift+ArrowDown");
   await key("Backspace");
   assert.equal(await saved(), "1. two");
+  await note("");
+  await page.keyboard.type("- parent");
+  await key("Shift+Enter");
+  assert.equal(await saved(), "- parent\n  ");
+  await page.keyboard.type("- see it looks :");
+  await key("Shift+Enter");
+  await page.keyboard.type("- child");
+  await key("Enter");
+  await key("F8");
+  await key("Escape");
+  assert.equal(await page.locator("header").isVisible(), false);
+  assert.equal(
+    await saved(),
+    "- parent\n  - see it looks :\n    - child\n    ",
+  );
+  await key("F8");
+  await page.keyboard.type("- sibling");
+  await key("Enter");
+  await key("Enter");
+  await type("second");
+  await key("Enter");
+  await key("Enter");
+  await key("Enter");
+  await type("body");
+  const list =
+    "- parent\n  - see it looks :\n    - child\n    - sibling\n  - second\nbody";
+  assert.equal(await saved(), list);
+  const point = await page
+    .locator(".depth-1")
+    .first()
+    .evaluate((line) => {
+      const text = line.lastChild;
+      const range = document.createRange();
+      range.setStart(text, text.textContent.indexOf("looks"));
+      range.collapse(true);
+      const { x, y, height } = range.getBoundingClientRect();
+      return { x, y: y + height / 2 };
+    });
+  await page.mouse.click(point.x, point.y);
+  await type("really ");
+  assert.equal(await saved(), list.replace("looks", "really looks"));
   await note("- [ ] todo");
   await click(".task input");
   await key("Control+End");
@@ -176,6 +217,57 @@ try {
       path: "src-tauri/icons/32x32.png",
       contentType: "image/png",
     }),
+  );
+  const originalURL = "https://images.example/" + "wide-".repeat(40) + "a.png";
+  const nested =
+    "- parent\n  - see it looks :\n![图](" +
+    originalURL +
+    ")\n    - child\n      ![图](" +
+    originalURL +
+    ")\n- next";
+  await note(nested);
+  await page.locator(".image img").nth(1).waitFor();
+  const alignment = await page.evaluate(() => {
+    const rows = document.querySelectorAll(".list-image");
+    return [...rows].map((row) => {
+      const range = document.createRange();
+      range.selectNodeContents(row.previousElementSibling.lastChild);
+      range.setStart(row.previousElementSibling.lastChild, 1);
+      return (
+        row.querySelector("img").getBoundingClientRect().left -
+        range.getBoundingClientRect().left
+      );
+    });
+  });
+  assert.equal(alignment.length, 2);
+  assert.ok(
+    alignment.every((dx) => Math.abs(dx) < 2),
+    String(alignment),
+  );
+  const preview = page.locator(".image img").nth(1);
+  const originalImage = await preview.elementHandle();
+  await preview.click();
+  await wait(".image-source");
+  const left = (await preview.boundingBox()).x;
+  const lines = await page
+    .locator(".image-source")
+    .evaluate((el) => Array.from(el.getClientRects(), (rect) => rect.left));
+  assert.ok(lines.length > 1 && lines.every((x) => Math.abs(x - left) < 2));
+  await key("Backspace");
+  assert.ok(await originalImage.evaluate((img) => img.isConnected));
+  await type("two words");
+  assert.ok(await originalImage.evaluate((img) => img.isConnected));
+  await key("Control+z");
+  await page.keyboard.type("https://images.example/new.png");
+  assert.ok(await originalImage.evaluate((img) => img.isConnected));
+  await key("Enter");
+  await wait('.image img[src$="new.png"]');
+  assert.equal(
+    await saved(),
+    nested.replace(
+      "      ![图](" + originalURL,
+      "      ![图](https://images.example/new.png",
+    ),
   );
   await note(
     "表格\n\n| 甲 | 乙 |\n| --- | --- |\n| ![图](https://images.example/a.png) | 内容 |\n\n结束",
@@ -281,12 +373,16 @@ try {
   await page.evaluate(() => (window.retry = true));
   await click("#retry-upload");
   await wait(".preview.image");
+  await wait('#upload-message:has-text("成功上传 1 张图片")');
+  await click("#close-notice");
   assert.equal(await saved(), "start!![图片](https://example.org/test.png)");
   assert.equal(await page.evaluate(() => window.picks), 1);
   await page.evaluate(() => (window.delay = true));
   await click("#upload");
   await page.waitForFunction(() => window.pending);
+  await wait("#upload-progress");
   await click("#cancel-upload");
+  assert.equal(await page.locator("#upload-notice").isVisible(), false);
   assert.ok(await page.evaluate(() => window.pending === window.cancelled));
   assert.doesNotMatch(await saved(), /cancelled/);
   const imageAction = async (label) => {

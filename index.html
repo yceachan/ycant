@@ -103,7 +103,14 @@
       </aside>
       <div id="writing">
         <div id="tabs" hidden></div>
-        <main></main>
+        <main>
+          <div id="upload-notice" hidden>
+            <span id="upload-message" role="status"></span>
+            <progress id="upload-progress" aria-label="上传中"></progress>
+            <button id="undo-upload">撤销</button>
+            <button id="close-notice">关闭</button>
+          </div>
+        </main>
       </div>
     </div>
     <footer>
