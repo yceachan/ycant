@@ -1,6 +1,9 @@
 use crate::{resolve_image, Current};
 use std::{collections::HashMap, fs, path::Path, sync::Mutex};
+use tauri::{AppHandle, State};
+use tauri_plugin_dialog::DialogExt;
 use tokio::{process::Command, sync::oneshot};
+
 #[derive(Default)]
 pub struct Uploads(Mutex<HashMap<String, oneshot::Sender<()>>>);
 #[tauri::command]
@@ -9,8 +12,6 @@ pub fn cancel_upload(uploads: State<Uploads>, id: String) {
         let _ = stop.send(());
     }
 }
-use tauri::{AppHandle, State};
-use tauri_plugin_dialog::DialogExt;
 
 fn result_url(stdout: &[u8]) -> Result<String, String> {
     // PicGo can prefix the JSON result with progress lines and a log level.
@@ -54,8 +55,8 @@ async fn run(
         .kill_on_drop(true)
         .output();
     let result = tokio::select! {
-     _=&mut cancelled=>return Err("已取消上传".into()),
-     output=request=>output,
+        _ = &mut cancelled => return Err("已取消上传".into()),
+        output = request => output,
     };
     uploads.0.lock().unwrap().remove(&id);
     let output = result.map_err(|e| format!("无法启动 PicGo CLI，请检查 PATH（{e}）"))?;

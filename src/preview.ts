@@ -631,13 +631,15 @@ export function preview(follow: (address: string) => void) {
           const editing = state.selection.ranges.some(
             (r) => r.from < to && r.to > from,
           );
-          if (!editing && link)
+          if (link)
             dec.push(
               Decoration.mark({
-                class: "link editable",
+                class: editing ? "link" : "link editable",
                 attributes: {
                   "data-start": String(from),
-                  title: "点击编辑链接地址",
+                  title: editing
+                    ? "Ctrl+点击跳转"
+                    : "点击编辑地址，Ctrl+点击跳转",
                 },
               }).range(from, to),
             );
@@ -770,7 +772,9 @@ export function preview(follow: (address: string) => void) {
       mousedown(event, view) {
         if (event.button !== 0 || event.shiftKey) return false;
         const el = (event.target as Element).closest<HTMLElement>(
-          ".image, .link.editable",
+          event.ctrlKey || event.metaKey
+            ? ".image, .link[data-start]"
+            : ".image, .link.editable",
         );
         if (!el) return false;
         const link = links.get(

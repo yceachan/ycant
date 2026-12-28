@@ -929,6 +929,13 @@ dialog button {
 .diff del {
   background: #d1444430;
 }
+.recovery-item button:first-child {
+  min-width: 0;
+  text-align: left;
+}
+.recovery-item button:last-child {
+  flex: none;
+}
 .recovery-item {
   display: flex;
   justify-content: space-between;

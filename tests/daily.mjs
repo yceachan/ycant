@@ -20,6 +20,10 @@ try {
       transformCallback: () => 1,
       invoke: async (cmd, a) => {
         switch (cmd) {
+          case "image_bytes":
+            return fetch("/src-tauri/icons/32x32.png").then((res) =>
+              res.arrayBuffer(),
+            );
           case "export_file":
             (window.exports ??= {})[a.kind] = a.data;
             return true;
@@ -64,7 +68,7 @@ try {
           case "new_note":
             return;
           case "recent":
-            return { files: [], folders: [] };
+            return { files: ["/notes/a.md"], folders: ["/notes"] };
           case "activate_note":
           case "watch_tree":
             return;
@@ -112,6 +116,19 @@ try {
   await key("Control+End");
   await page.locator(".link").click({ modifiers: ["Control"] });
   await wait("#name:has-text('b.md')");
+  await note(
+    "top\n\n[网页](https://example.org) [锚点](#hello-world)\n\n# Hello World",
+  );
+  await page
+    .locator(".link")
+    .first()
+    .click({ modifiers: ["Control"] });
+  assert.equal(await page.evaluate(() => window.web), "https://example.org");
+  await page
+    .locator(".link")
+    .last()
+    .click({ modifiers: ["Control"] });
+  await wait("#count:has-text('第 5 行')");
   await note("first");
   await key("Control+3");
   assert.equal(await saved(), "### first");
@@ -124,6 +141,10 @@ try {
   await key("Shift+ArrowDown");
   await key("Backspace");
   assert.equal(await saved(), "1. one\n2. two");
+  await key("Control+Home");
+  await key("Shift+ArrowDown");
+  await key("Backspace");
+  assert.equal(await saved(), "1. two");
   await note("- [ ] todo");
   await click(".task input");
   await key("Control+End");
@@ -201,7 +222,8 @@ try {
   await click("#tabs button:has-text('未命名')");
   await wait(".cm-line:has-text('另一份')");
   await key("Control+p");
-  await wait(".results button");
+  await wait(".results button:has-text('最近')");
+  await wait(".results button:has-text('目录')");
   await key("Escape");
   console.log("Search and draft tab switching passed");
   await key("Control+w");
@@ -271,6 +293,12 @@ try {
     await page.locator(".preview.image").first().click({ button: "right" });
     await click('.context-menu button:has-text("' + label + '")');
   };
+  await imageAction("复制图片");
+  await page.waitForFunction(async () =>
+    (await navigator.clipboard.read()).some((item) =>
+      item.types.includes("image/png"),
+    ),
+  );
   await imageAction("调整宽度");
   await page.locator("dialog input").fill("236");
   await key("Enter");
@@ -353,9 +381,26 @@ try {
   await key("Escape");
   await page.emulateMedia({ colorScheme: "light" });
   await wait("html[data-theme=light]");
-  console.log("Reading modes, code folding and statistics passed");
+  await note("# Long\n\n## Section\n\n" + "文字\n\n".repeat(150) + "末行");
+  await click(".fold");
+  await page.locator(".cm-content").focus();
+  await key("Control+End");
+  await page.waitForFunction(
+    () => document.querySelector(".cm-scroller").scrollTop > 1000,
+  );
+  await key("Control+t");
+  await click("#tabs button:has-text('a.md')");
+  await wait("#count:has-text('第 305 行')");
+  await page.waitForFunction(
+    () => document.querySelector(".cm-scroller").scrollTop > 1000,
+  );
+  assert.equal(
+    await page.locator(".fold").getAttribute("aria-expanded"),
+    "false",
+  );
+  console.log("Reading modes, cursor, scroll, folding and statistics passed");
   await note(
-    "# 学术笔记\n\n[TOC]\n\n$\\alpha + 1$\n\n```mermaid\nflowchart LR\nA --> B\n```\n\n<script>throw Error('unsafe')</script>\n\n" +
+    "# 学术笔记\n\n出处[^1]\n\n[^1]: 资料来源\n\n[TOC]\n\n$\\alpha + 1$\n\n```mermaid\nflowchart LR\nA --> B\n```\n\n<script>throw Error('unsafe')</script>\n\n" +
       "正文\n\n".repeat(120) +
       "尾页",
   );
@@ -373,7 +418,13 @@ try {
   await tool("html");
   await wait("#status:has-text('已导出 HTML')");
   const html = (await data("html")).toString();
-  for (const text of ["学术笔记", "<math", "data:image/svg+xml", "尾页"])
+  for (const text of [
+    "学术笔记",
+    "资料来源",
+    "<math",
+    "data:image/svg+xml",
+    "尾页",
+  ])
     assert.ok(html.includes(text), text);
   assert.doesNotMatch(html, /<script/);
   await page.evaluate(

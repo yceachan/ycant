@@ -148,8 +148,14 @@ export function author(tree: () => Tree, plain: () => boolean) {
       if (plain() || !tr.docChanged || !tr.isUserEvent("delete")) return tr;
       const changes: { from: number; to: number; insert: string }[] = [];
       const affected = new Set<number>();
+      const removed = new Map<number, number>();
       tr.changes.iterChanges((a, b, c) => {
         const before = tr.startState.doc;
+        const line = before.lineAt(a);
+        if (a === line.from && b > a && before.lineAt(b).from === b) {
+          const first = /^(\s*)(\d+)[.)]\s/.exec(line.text);
+          if (first) removed.set(c + first[1].length, Number(first[2]));
+        }
         if (
           before.lineAt(a).number !== before.lineAt(b).number ||
           /^\s*\d+[.)]/.test(before.lineAt(a).text)
@@ -165,7 +171,8 @@ export function author(tree: () => Tree, plain: () => boolean) {
             ![...affected].some((p) => p >= from - 1 && p <= to + 1)
           )
             return;
-          let value = Number.parseInt(doc.sliceString(from, to), 10);
+          let value =
+            removed.get(from) ?? Number.parseInt(doc.sliceString(from, to), 10);
           for (const item of node.getChildren("ListItem")) {
             const marker = item.getChild("ListMark")!;
             const n = String(value++);

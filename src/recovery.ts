@@ -94,6 +94,7 @@ export async function recover(
         if (!confirm("永久丢弃此恢复副本？")) return;
         await forget(id);
         row.remove();
+        if (!box.querySelector(".recovery-item")) box.close();
       }),
     );
   }

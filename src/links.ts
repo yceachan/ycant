@@ -27,7 +27,8 @@ export function destinations(tree: Tree, doc: Text) {
           url = node.getChild("URL");
         if (id && url) {
           const key = label(doc.sliceString(id.from + 1, id.to - 1));
-          if (!definitions.has(key)) definitions.set(key, address(url));
+          if (!key.startsWith("^") && !definitions.has(key))
+            definitions.set(key, address(url));
         }
       }
       if (name === "HTMLTag" || name === "HTMLBlock") {

@@ -48,11 +48,25 @@ export async function saveDiagram(source: string, kind: "png" | "svg") {
 // Render the complete document, including sections outside CodeMirror's viewport.
 async function article(text: string) {
   const source = text.slice(frontMatter(text).length);
+  const notes: string[] = [];
   const math: { tex: string; display: boolean }[] = [];
   let start = 0,
     md = "";
   markdown.parse(source).iterate({
     enter({ name, from, to }) {
+      if (name === "LinkReference" || name === "Link") {
+        const label = /^\[\^([^\]]+)\]/.exec(source.slice(from, to));
+        if (label) {
+          const number = notes.push(label[1]) - 1;
+          md +=
+            source.slice(start, from) +
+            '<sup data-note="' +
+            number +
+            '"></sup>';
+          start = from + label[0].length;
+          return false;
+        }
+      }
       if (name !== "InlineMath" && name !== "DisplayMath") return;
       const display = name === "DisplayMath",
         n = display ? 2 : 1;
@@ -119,6 +133,7 @@ async function article(text: string) {
         "start",
         "align",
         "data-formula",
+        "data-note",
       ],
       ALLOW_DATA_ATTR: false,
     },
@@ -136,6 +151,10 @@ async function article(text: string) {
         throwOnError: false,
         trust: false,
       });
+  }
+  for (const el of host.querySelectorAll<HTMLElement>("sup[data-note]")) {
+    const note = notes[Number(el.dataset.note)];
+    if (note) el.textContent = "[" + note + "]";
   }
   const headings = host.querySelectorAll("h1,h2,h3,h4,h5,h6");
   for (const h of headings)
