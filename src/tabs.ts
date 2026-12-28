@@ -1,6 +1,11 @@
 import { button } from "./controls";
 
-export type Position = { cursor: number; scroll: number; folds: number[] };
+export type Position = {
+  code: number[];
+  cursor: number;
+  scroll: number;
+  folds: number[];
+};
 export type Snapshot = {
   path: string;
   text: string;

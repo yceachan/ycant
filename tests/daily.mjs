@@ -246,6 +246,7 @@ try {
   console.log(
     "Auto save, versions, diff, recovery and save-before-leaving passed",
   );
+  await key("Control+w");
   await page.evaluate(() => (window.choice = "放弃修改"));
   await note("start");
   await key("Control+End");
@@ -305,6 +306,51 @@ try {
   console.log(
     "Upload retry, cancellation, image menu, rich paste and link check passed",
   );
+  await note("中文 two words\n\n```rust\nfn main() {}\n```");
+  await tool("reading");
+  await page.selectOption("[name=theme]", "dark");
+  await page.selectOption("[name=font]", "serif");
+  await page.selectOption("[name=width]", "560");
+  await page.locator("[name=size]").fill("19");
+  await page.check("[name=numbers]");
+  await page.uncheck("[name=wrap]");
+  await page.check("[name=typewriter]");
+  await key("Escape");
+  await wait("html[data-theme=dark].numbers.typewriter.nowrap");
+  assert.equal(
+    await page
+      .locator(".cm-scroller")
+      .evaluate((el) => getComputedStyle(el).fontSize),
+    "19px",
+  );
+  assert.equal(
+    await page
+      .locator(".cm-content")
+      .evaluate((el) => getComputedStyle(el).maxWidth),
+    "560px",
+  );
+  await wait("[data-number='1']");
+  await click(".fold-code");
+  await wait(".cm-foldPlaceholder");
+  await key("Control+t");
+  await click("#tabs button:has-text('a.md')");
+  await wait(".cm-foldPlaceholder");
+  await click(".fold-code");
+  await wait(".code-line:has-text('main')");
+  await key("Control+Home");
+  await key("Shift+End");
+  await wait("#count:has-text('选中 12 字符 · 2 汉字 · 2 英文词')");
+  await key("F8");
+  await page.waitForSelector("header", { state: "hidden" });
+  await key("Escape");
+  await wait("header");
+  await tool("reading");
+  await page.selectOption("[name=theme]", "system");
+  await page.uncheck("[name=typewriter]");
+  await key("Escape");
+  await page.emulateMedia({ colorScheme: "light" });
+  await wait("html[data-theme=light]");
+  console.log("Reading modes, code folding and statistics passed");
   assert.deepEqual(errors, []);
 } finally {
   await browser.close();

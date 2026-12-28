@@ -1,3 +1,4 @@
+import { foldEffect, foldedRanges, unfoldEffect } from "@codemirror/language";
 import {
   Decoration,
   EditorView,
@@ -160,6 +161,34 @@ class Content extends WidgetType {
     return el;
   }
 }
+class FoldCode extends WidgetType {
+  constructor(
+    readonly from: number,
+    readonly to: number,
+  ) {
+    super();
+  }
+  eq(other: FoldCode) {
+    return other.from === this.from && other.to === this.to;
+  }
+  toDOM(view: EditorView) {
+    const button = document.createElement("button");
+    button.className = "fold-code";
+    button.title = "折叠或展开代码";
+    button.onmousedown = (e) => e.preventDefault();
+    button.onclick = () => {
+      const { from, to } = this;
+      const folds = foldedRanges(view.state).iter(from);
+      const folded = folds.value && folds.from === from;
+      view.dispatch({
+        effects: (folded ? unfoldEffect : foldEffect).of({ from, to }),
+        selection: { anchor: from },
+      });
+      view.focus();
+    };
+    return button;
+  }
+}
 class Diagram extends WidgetType {
   readonly el = document.createElement("section");
   readonly canvas = document.createElement("div");
@@ -246,6 +275,7 @@ export function preview(follow: (address: string) => void) {
   // Several references can share one definition. Remember which one was clicked.
   let editingReference: number | undefined;
   const diagrams = new Map<number, Diagram>();
+  const fences = new Map<number, number>();
   let tokens = new Map<string, ReturnType<typeof highlight>>();
   let header = "";
   let tree: Tree,
@@ -281,6 +311,7 @@ export function preview(follow: (address: string) => void) {
     for (const [pos, d] of diagrams)
       previous.set(tr?.changes.mapPos(pos, 1) ?? pos, d);
     diagrams.clear();
+    fences.clear();
     const selected = (a: number, b: number) =>
       state.selection.ranges.some((r) => r.from <= b && r.to >= a);
     const hide = (a: number, b: number) => {
@@ -411,8 +442,23 @@ export function preview(follow: (address: string) => void) {
                       ? " fence-end"
                       : "";
                 line(doc.line(i).from, "code-line" + cls);
+                if (!cls)
+                  dec.push(
+                    Decoration.line({
+                      attributes: { "data-number": String(i - start.number) },
+                    }).range(doc.line(i).from),
+                  );
               }
               const close = node.getChildren("CodeMark")[1];
+              if (close && to > start.to) {
+                fences.set(start.to, to);
+                dec.push(
+                  Decoration.widget({
+                    widget: new FoldCode(start.to, to),
+                    side: -1,
+                  }).range(start.to),
+                );
+              }
               if (!active) {
                 hide(from, info?.from ?? start.to);
                 if (close) hide(close.from, close.to);
@@ -420,7 +466,7 @@ export function preview(follow: (address: string) => void) {
               dec.push(
                 Decoration.widget({
                   widget: new CopyCode(value),
-                  side: 1,
+                  side: -2,
                 }).range(start.to),
               );
             }
@@ -686,6 +732,11 @@ export function preview(follow: (address: string) => void) {
       () => tree,
       () => plain,
     ),
+    folds(saved: number[]) {
+      return saved.flatMap((from) =>
+        fences.has(from) ? [{ from, to: fences.get(from)! }] : [],
+      );
+    },
     richPaste(pos: number) {
       const node = tree.resolveInner(pos, -1);
       return (

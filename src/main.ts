@@ -1,3 +1,10 @@
+import {
+  codeFolding,
+  foldEffect,
+  foldedRanges,
+  unfoldAll,
+} from "@codemirror/language";
+import { preferences, focusMode, fullscreen, count, center } from "./reading";
 import { checkLinks, pasteRich, imageMenu } from "./images";
 import { EditorState, Transaction } from "@codemirror/state";
 import { closeBrackets, closeBracketsKeymap } from "@codemirror/autocomplete";
@@ -53,7 +60,11 @@ const documents = tabs(
   () => void run("close-tab"),
 );
 function position() {
+  const code: number[] = [];
+  const cursor = foldedRanges(view.state).iter();
+  for (; cursor.value; cursor.next()) code.push(cursor.from);
   return {
+    code,
     cursor: view.state.selection.main.head,
     scroll: view.scrollDOM.scrollTop,
     folds: nav.collapsed(),
@@ -292,10 +303,7 @@ function status(message = "", failed = false) {
           ? "已保存"
           : "新文档");
   get("status").classList.toggle("error", failed);
-  const { doc, selection } = view.state;
-  const line = doc.lineAt(selection.main.head);
-  get("count").textContent =
-    "第 " + line.number + " 行   ·   " + doc.length + " 字符";
+  get("count").textContent = count(view.state);
 }
 function load(note: Note = { path: "", text: "" }, state?: Snapshot) {
   const previous =
@@ -324,6 +332,7 @@ function load(note: Note = { path: "", text: "" }, state?: Snapshot) {
       selection: { anchor },
       extensions: [
         history(),
+        codeFolding(),
         closeBrackets(),
         search({ top: true }),
         rendering.author,
@@ -383,7 +392,14 @@ function load(note: Note = { path: "", text: "" }, state?: Snapshot) {
             );
           } else if (update.selectionSet)
             nav.highlight(update.state.selection.main.head);
-          if (update.docChanged || update.selectionSet) status();
+          if (update.docChanged || update.selectionSet) {
+            status();
+            if (
+              update.selectionSet &&
+              !update.transactions.some((t) => t.isUserEvent("select.pointer"))
+            )
+              center(update.view);
+          }
         }),
       ],
     }),
@@ -396,6 +412,12 @@ function load(note: Note = { path: "", text: "" }, state?: Snapshot) {
     previous?.folds,
   );
   if (state?.plain) mode();
+  else if (previous?.code?.length)
+    view.dispatch({
+      effects: rendering
+        .folds(previous.code)
+        .map((range) => foldEffect.of(range)),
+    });
   view.focus();
   if (previous) view.scrollDOM.scrollTop = previous.scroll;
   if (state && needsSave()) changed();
@@ -434,6 +456,7 @@ async function follow(address: string) {
   }
 }
 function mode() {
+  if (!plain) unfoldAll(view);
   plain = !plain;
   get("mode").setAttribute("aria-pressed", String(plain));
   view.dispatch({ effects: toggle.of(plain), scrollIntoView: true });
@@ -650,6 +673,10 @@ async function run(action: string, path?: string) {
   if (action === "close-tab" && documents.count === 1) action = "new";
   if (action === "check-links")
     return checkLinks(view, rendering.links(), (text) => !!headingAt(text));
+  if (action === "reading") return preferences(view);
+  if (action === "focus") return focusMode();
+  if (action === "fullscreen")
+    return fullscreen().catch((e) => status(String(e), true));
   if (action === "autosave") {
     autosave = !autosave;
     localStorage.setItem("autosave", autosave ? "on" : "off");
@@ -741,7 +768,12 @@ async function run(action: string, path?: string) {
         startup: action === "startup",
       });
       if (note) {
-        load(note);
+        const index = documents.find(note.path);
+        if (index >= 0) {
+          const existing = documents.get(index)!;
+          documents.remove(index);
+          load(existing, existing);
+        } else load(note);
         await watch();
       }
     }
@@ -791,6 +823,14 @@ get("tools").onclick = (e) => {
 document.addEventListener(
   "keydown",
   (e) => {
+    if (!document.querySelector("dialog[open]")) {
+      if (e.key === "Escape") focusMode(false);
+      if (e.key === "F8" || e.key === "F11") {
+        e.preventDefault();
+        void run(e.key === "F8" ? "focus" : "fullscreen");
+        return;
+      }
+    }
     if (
       !(e.ctrlKey || e.metaKey) ||
       e.isComposing ||
