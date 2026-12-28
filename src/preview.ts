@@ -122,6 +122,8 @@ class Content extends WidgetType {
       el.textContent = "▧ " + label;
       const img = new Image();
       img.alt = label;
+      const width = this.value.match(/^<img\b.*?\swidth=["']?(\d+)/i)?.[1];
+      if (width) img.width = Number(width);
       img.referrerPolicy = "no-referrer";
       img.decoding = "async";
       const load = (url: string, blob = false) => {
@@ -684,6 +686,16 @@ export function preview(follow: (address: string) => void) {
       () => tree,
       () => plain,
     ),
+    richPaste(pos: number) {
+      const node = tree.resolveInner(pos, -1);
+      return (
+        !plain &&
+        !["FencedCode", "CodeBlock", "InlineCode", "CodeText"].includes(
+          node.name,
+        ) &&
+        node.parent?.name !== "FencedCode"
+      );
+    },
     links: () => links.values(),
     editLinks: EditorView.domEventHandlers({
       mousedown(event, view) {

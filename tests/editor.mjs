@@ -66,7 +66,7 @@ try {
           throw Error("unexpected upload confirmation");
         if (command === "plugin:dialog|message")
           return window.discard ? "放弃修改" : "继续编辑";
-        if (["watch_tree","recent","activate_note"].includes(command))return;
+        if (["watch_tree", "recent", "activate_note"].includes(command)) return;
         if (command === "folder")
           return args.path
             ? {
@@ -92,8 +92,11 @@ try {
           if (args.name === "lost.png") throw Error("图片不存在");
           return "https://images.example/" + args.name;
         }
+        if (command === "pick_image") return ["png", [1, 2, 3]];
+        if (command === "cancel_upload") return;
         if (command === "upload_image") {
-          if (args?.image) window.received = args;
+          if (args?.image)
+            window.received = { image: args.image, extension: args.extension };
           if (window.badUpload) throw Error("上传失败");
           return "https://images.example/a(b).png";
         }

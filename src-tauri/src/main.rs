@@ -247,7 +247,11 @@ async fn local_image(
     Ok(tauri::ipc::Response::new(data))
 }
 fn main() {
+    rustls::crypto::ring::default_provider()
+        .install_default()
+        .expect("安装 TLS provider");
     tauri::Builder::default()
+        .manage(picgo::Uploads::default())
         .manage(Current::default())
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
@@ -268,6 +272,10 @@ fn main() {
             library::activate_note,
             library::search_notes,
             library::manage_entry,
+            library::image_bytes,
+            library::check_link,
+            picgo::pick_image,
+            picgo::cancel_upload,
             picgo::upload_image,
             picgo::upload_local_image
         ])

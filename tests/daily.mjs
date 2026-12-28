@@ -20,6 +20,24 @@ try {
       transformCallback: () => 1,
       invoke: async (cmd, a) => {
         switch (cmd) {
+          case "pick_image":
+            window.picks = (window.picks ?? 0) + 1;
+            return ["png", [1, 2, 3]];
+          case "upload_image":
+            if (window.delay)
+              return new Promise((resolve) => {
+                window.pending = a.id;
+                window.finish = resolve;
+              });
+            if (!window.retry) throw Error("图床不可用");
+            return "https://example.org/test.png";
+          case "cancel_upload":
+            window.cancelled = a.id;
+            window.finish("https://example.org/cancelled.png");
+            return;
+          case "check_link":
+            if (a.address === "lost.md") throw Error("不存在");
+            return;
           case "open_note":
             return { path: "/notes/a.md", text: window.disk };
           case "watch_note":
@@ -227,6 +245,65 @@ try {
   assert.equal(await page.evaluate(() => window.disk), "崩溃副本");
   console.log(
     "Auto save, versions, diff, recovery and save-before-leaving passed",
+  );
+  await page.evaluate(() => (window.choice = "放弃修改"));
+  await note("start");
+  await key("Control+End");
+  await click("#upload");
+  await wait("#retry-upload");
+  await type("!");
+  await page.evaluate(() => (window.retry = true));
+  await click("#retry-upload");
+  await wait(".preview.image");
+  assert.equal(await saved(), "start!![图片](https://example.org/test.png)");
+  assert.equal(await page.evaluate(() => window.picks), 1);
+  await page.evaluate(() => (window.delay = true));
+  await click("#upload");
+  await page.waitForFunction(() => window.pending);
+  await click("#cancel-upload");
+  assert.ok(await page.evaluate(() => window.pending === window.cancelled));
+  assert.doesNotMatch(await saved(), /cancelled/);
+  const imageAction = async (label) => {
+    await page.locator(".preview.image").first().click({ button: "right" });
+    await click('.context-menu button:has-text("' + label + '")');
+  };
+  await imageAction("调整宽度");
+  await page.locator("dialog input").fill("236");
+  await key("Enter");
+  await page.waitForSelector("dialog", { state: "detached" });
+  assert.match(await saved(), /width="236"/);
+  await imageAction("替换地址");
+  await page.locator("dialog input").fill("pic.jpg");
+  await key("Enter");
+  await page.waitForSelector("dialog", { state: "detached" });
+  assert.match(await saved(), /src="pic.jpg"/);
+  await imageAction("复制地址");
+  assert.equal(
+    await page.evaluate(() => navigator.clipboard.readText()),
+    "pic.jpg",
+  );
+  await imageAction("删除图片");
+  assert.equal(await saved(), "start!");
+  await note("[跳转](lost.md)\n");
+  await key("Control+End");
+  await page.evaluate(() => {
+    const data = new DataTransfer();
+    data.setData("text/html", "<p>普通<strong>强调</strong></p>");
+    document.querySelector(".cm-content").dispatchEvent(
+      new ClipboardEvent("paste", {
+        clipboardData: data,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  });
+  assert.match(await saved(), /普通\*\*强调\*\*/);
+  await tool("check-links");
+  await wait("dialog p:has-text('异常 1')");
+  await wait("dialog p:has-text('lost.md')");
+  await key("Escape");
+  console.log(
+    "Upload retry, cancellation, image menu, rich paste and link check passed",
   );
   assert.deepEqual(errors, []);
 } finally {

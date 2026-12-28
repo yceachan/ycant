@@ -1,3 +1,4 @@
+import { checkLinks, pasteRich, imageMenu } from "./images";
 import { EditorState, Transaction } from "@codemirror/state";
 import { closeBrackets, closeBracketsKeymap } from "@codemirror/autocomplete";
 import { EditorView, keymap, placeholder } from "@codemirror/view";
@@ -95,8 +96,46 @@ const nav = navigation(
   jump,
   (e) => status(e, true),
 );
-const pending = new Set<{ pos: number }>();
-let uploadingAll = false;
+type Job = { pos: number; id: string; retry?: () => void };
+const pending = new Set<Job>();
+function uploadButtons() {
+  const running = Array.from(pending).some((job) => !job.retry);
+  get("cancel-upload").hidden = !running;
+  get("retry-upload").hidden = !Array.from(pending).some((job) => job.retry);
+  for (const id of ["upload", "upload-all"])
+    get(id).toggleAttribute("disabled", running);
+}
+function clearUploads() {
+  for (const job of pending)
+    if (job.id && !job.retry)
+      void invoke("cancel_upload", { id: job.id }).catch((e) =>
+        status(String(e), true),
+      );
+  pending.clear();
+  uploadButtons();
+}
+get("cancel-upload").onclick = () => {
+  for (const job of pending)
+    if (!job.retry) {
+      pending.delete(job);
+      if (job.id)
+        void invoke("cancel_upload", { id: job.id }).catch((e) =>
+          status(String(e), true),
+        );
+    }
+  uploadButtons();
+  status("已取消上传");
+};
+get("retry-upload").onclick = () => {
+  for (const job of [...pending]) job.retry?.();
+};
+document
+  .querySelector("main")!
+  .addEventListener(
+    "contextmenu",
+    (e) => imageMenu(e, view, rendering.links(), (msg) => status(msg, true)),
+    true,
+  );
 const dirty = () => source.text !== saved;
 // undefined means in sync, null means the file disappeared.
 let conflict: string | null | undefined;
@@ -179,6 +218,7 @@ function reconcile(disk: string | null, restore = false) {
   if (file && saved !== disk) void archive(file, saved).catch(storageError);
   setConflict();
   saved = disk;
+  clearUploads();
   source = new Source(disk);
   // Replace only the changed range so CodeMirror can map the cursor and scroll.
   const before = view.state.doc.toString(),
@@ -229,7 +269,9 @@ async function watch() {
     else queueRefresh();
   });
   await invoke("watch_note", { onChange });
-  await invoke("recent", { remember: true });
+  await invoke("recent", { remember: true }).catch((e) =>
+    status(String(e), true),
+  );
   // Cover writes between opening the file and subscribing to its directory.
   queueRefresh();
 }
@@ -264,6 +306,7 @@ function load(note: Note = { path: "", text: "" }, state?: Snapshot) {
   view?.destroy();
   file = note.path;
   saved = state?.saved ?? note.text;
+  clearUploads();
   source = new Source(note.text);
   plain = false;
   get("mode").setAttribute("aria-pressed", "false");
@@ -299,9 +342,13 @@ function load(note: Note = { path: "", text: "" }, state?: Snapshot) {
         rendering.editLinks,
         EditorView.domEventHandlers({
           paste(event) {
-            return insertFiles(
-              event.clipboardData,
-              view.state.selection.main.head,
+            return (
+              insertFiles(
+                event.clipboardData,
+                view.state.selection.main.head,
+              ) ||
+              (rendering.richPaste(view.state.selection.main.head) &&
+                pasteRich(event, view))
             );
           },
           dragover(event) {
@@ -354,16 +401,19 @@ function load(note: Note = { path: "", text: "" }, state?: Snapshot) {
   if (state && needsSave()) changed();
   status();
 }
-function jumpToHeading(fragment: string) {
+function headingAt(fragment: string) {
   const slug = (value: string) =>
     value
       .trim()
       .toLowerCase()
       .replace(/[^\p{L}\p{N}\s_-]/gu, "")
       .replace(/\s+/g, "-");
-  const heading = rendering
+  return rendering
     .headings(view.state.doc)
     .find((h) => h.text === fragment || slug(h.text) === slug(fragment));
+}
+function jumpToHeading(fragment: string) {
+  const heading = headingAt(fragment);
   if (!heading) return status("找不到标题 · " + fragment, true);
   jump(heading.pos);
 }
@@ -431,42 +481,56 @@ function insertFiles(data: DataTransfer | null, pos: number) {
   void upload(pos, files);
   return true;
 }
-async function upload(pos: number, files?: File[]) {
-  const target = source,
-    anchor = { pos };
-  pending.add(anchor);
-  get("upload").setAttribute("disabled", "");
+async function upload(pos: number, files?: File[], job: Job = { pos, id: "" }) {
+  job.retry = undefined;
+  pending.add(job);
+  uploadButtons();
   try {
-    for (const image of files ?? [undefined]) {
-      status("正在上传图片…");
-      const args = image
-        ? {
-            image: Array.from(new Uint8Array(await image.arrayBuffer())),
-            extension: image.type.slice(6),
-          }
-        : {};
-      if (target !== source) return;
-      const address = await invoke<string | null>("upload_image", args);
-      if (target !== source) return;
-      if (address) {
+    if (!files) {
+      const picked = await invoke<[string, number[]] | null>("pick_image");
+      if (!picked || !pending.has(job)) return;
+      files = [
+        new File([Uint8Array.from(picked[1])], "upload." + picked[0], {
+          type: "image/" + picked[0],
+        }),
+      ];
+    }
+    const failed: File[] = [];
+    for (const [i, image] of files.entries()) {
+      status(`正在上传图片 ${i + 1}/${files.length}…`);
+      try {
+        const bytes = new Uint8Array(await image.arrayBuffer());
+        if (!pending.has(job)) return;
+        job.id = crypto.randomUUID();
+        const address = await invoke<string>("upload_image", {
+          id: job.id,
+          image: Array.from(bytes),
+          extension: image.type.slice(6),
+        });
+        if (!pending.has(job)) return;
         const insert = "![图片](" + imageURL(address) + ")";
-        const follow = view.state.selection.main.head === anchor.pos;
+        const follow = view.state.selection.main.head === job.pos;
         view.dispatch({
-          changes: { from: anchor.pos, insert },
-          selection: follow
-            ? { anchor: anchor.pos + insert.length }
-            : undefined,
+          changes: { from: job.pos, insert },
+          selection: follow ? { anchor: job.pos + insert.length } : undefined,
           scrollIntoView: follow,
           userEvent: "input",
         });
+      } catch (e) {
+        if (!pending.has(job)) return;
+        failed.push(image);
+        status(String(e), true);
       }
     }
-    status();
+    if (failed.length) {
+      job.retry = () => void upload(job.pos, failed, job);
+      if (files.length > 1) status(`${failed.length} 张上传失败，可重试`, true);
+    } else status();
   } catch (e) {
-    if (target === source) status(String(e), true);
+    if (pending.has(job)) status(String(e), true);
   } finally {
-    pending.delete(anchor);
-    if (!pending.size) get("upload").removeAttribute("disabled");
+    if (!job.retry) pending.delete(job);
+    uploadButtons();
   }
 }
 function localImages() {
@@ -480,30 +544,32 @@ function localImages() {
 }
 async function uploadAll() {
   get("image-menu").hidePopover();
-  if (uploadingAll || busy) return;
+  if (busy) return;
   const names = new Set(Array.from(localImages(), (image) => image.name));
   if (!names.size) return status("没有需要上传的本地图片");
   if (!file) return status("请先保存文档", true);
-  const target = source,
-    path = file;
+  const path = file;
   const uploaded = new Map<string, string>(),
     failed: string[] = [];
-  uploadingAll = true;
-  get("upload-all").setAttribute("disabled", "");
+  const job: Job = { pos: 0, id: "" };
+  pending.add(job);
+  uploadButtons();
   try {
     for (const name of names) {
       status(
         `正在上传图片 ${uploaded.size + failed.length + 1}/${names.size}…`,
       );
       try {
+        job.id = crypto.randomUUID();
         const address = await invoke<string>("upload_local_image", {
+          id: job.id,
           name: decodeURIComponent(name),
         });
         uploaded.set(name, imageURL(address));
       } catch (e) {
         failed.push(name + " · " + String(e));
       }
-      if (target !== source) return;
+      if (!pending.has(job)) return;
       if (path !== file) return status("文档路径已更改，已停止上传", true);
     }
     // Read fresh syntax ranges so edits made during upload are preserved.
@@ -521,8 +587,14 @@ async function uploadAll() {
       !!failed.length,
     );
   } finally {
-    uploadingAll = false;
-    get("upload-all").removeAttribute("disabled");
+    if (failed.length && pending.has(job))
+      job.retry = () => {
+        pending.delete(job);
+        uploadButtons();
+        void uploadAll();
+      };
+    else pending.delete(job);
+    uploadButtons();
   }
 }
 async function saveNote(action: string) {
@@ -576,6 +648,8 @@ async function run(action: string, path?: string) {
     return nav.search(action === "full-search");
   if (action === "select" && Number(path) === documents.active) return;
   if (action === "close-tab" && documents.count === 1) action = "new";
+  if (action === "check-links")
+    return checkLinks(view, rendering.links(), (text) => !!headingAt(text));
   if (action === "autosave") {
     autosave = !autosave;
     localStorage.setItem("autosave", autosave ? "on" : "off");
@@ -717,7 +791,12 @@ get("tools").onclick = (e) => {
 document.addEventListener(
   "keydown",
   (e) => {
-    if (!(e.ctrlKey || e.metaKey) || e.isComposing) return;
+    if (
+      !(e.ctrlKey || e.metaKey) ||
+      e.isComposing ||
+      document.querySelector("dialog[open]")
+    )
+      return;
     const action = (
       {
         l: e.shiftKey ? "sidebar" : undefined,

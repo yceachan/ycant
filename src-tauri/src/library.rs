@@ -256,3 +256,64 @@ mod tests {
         assert_eq!(fs::read_to_string(saved).unwrap(), "a\n查找正文");
     }
 }
+
+fn client() -> Result<reqwest::Client, String> {
+    reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(12))
+        .referer(false)
+        .build()
+        .map_err(|e| e.to_string())
+}
+fn remote(address: &str) -> Result<reqwest::Url, String> {
+    let url = reqwest::Url::parse(address).map_err(|e| e.to_string())?;
+    if !matches!(url.scheme(), "http" | "https") {
+        return Err("不支持的地址".into());
+    }
+    Ok(url)
+}
+#[tauri::command]
+pub async fn image_bytes(address: String) -> Result<tauri::ipc::Response, String> {
+    let response = client()?
+        .get(remote(&address)?)
+        .send()
+        .await
+        .and_then(|r| r.error_for_status())
+        .map_err(|e| e.to_string())?;
+    let data = response.bytes().await.map_err(|e| e.to_string())?;
+    Ok(tauri::ipc::Response::new(data.to_vec()))
+}
+#[tauri::command]
+pub async fn check_link(
+    current: State<'_, Current>,
+    address: String,
+    image: bool,
+) -> Result<(), String> {
+    if address.starts_with("https://") || address.starts_with("http://") {
+        let client = client()?;
+        let url = remote(&address)?;
+        let mut res = client
+            .head(url.clone())
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
+        if res.status() == 405 || res.status() == 501 {
+            res = client.get(url).send().await.map_err(|e| e.to_string())?
+        }
+        res.error_for_status().map_err(|e| e.to_string())?;
+    } else {
+        let ws = current.0.lock().unwrap();
+        let note = ws.file.as_deref().ok_or("请先保存当前文档")?;
+        if image {
+            crate::resolve_image(note, &address)?;
+        } else {
+            let path = within(
+                ws.root.as_deref().ok_or("请先打开文件夹")?,
+                &note.parent().unwrap().join(address),
+            )?;
+            if !path.is_file() {
+                return Err("目标不是文件".into());
+            }
+        }
+    }
+    Ok(())
+}

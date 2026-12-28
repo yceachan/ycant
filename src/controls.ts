@@ -55,7 +55,22 @@ export function context(event: MouseEvent, items: Record<string, () => void>) {
   event.preventDefault();
   event.stopPropagation();
   const menu = document.createElement("div");
-  menu.popover = "auto";
+  menu.popover = "manual";
+  const events = new AbortController();
+  document.addEventListener(
+    "pointerdown",
+    (e) => {
+      if (!menu.contains(e.target as Node)) menu.hidePopover();
+    },
+    { capture: true, signal: events.signal },
+  );
+  document.addEventListener(
+    "keydown",
+    (e) => {
+      if (e.key === "Escape") menu.hidePopover();
+    },
+    { signal: events.signal },
+  );
   menu.className = "context-menu";
   for (const [label, action] of Object.entries(items))
     menu.append(
@@ -66,7 +81,10 @@ export function context(event: MouseEvent, items: Record<string, () => void>) {
     );
   document.body.append(menu);
   menu.ontoggle = () => {
-    if (!menu.matches(":popover-open")) menu.remove();
+    if (!menu.matches(":popover-open")) {
+      events.abort();
+      menu.remove();
+    }
   };
   menu.showPopover();
   menu.style.left =
