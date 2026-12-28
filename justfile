@@ -24,3 +24,7 @@ alias rpm := host::package
 
 [windows]
 alias nsis := host::package
+
+# Publish the committed version through the Desktop workflow.
+release:
+    node host/release.mjs

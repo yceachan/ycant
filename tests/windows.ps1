@@ -10,7 +10,7 @@ function Install-Ycant([string]$Version) {
     Write-Host "Installed $Version"
 }
 Install-Ycant '0.0.9'
-Install-Ycant '0.1.0'
+Install-Ycant (Get-Content -Raw src-tauri/tauri.conf.json | ConvertFrom-Json).version
 python tests/windows.py $app
 if ($LASTEXITCODE) {throw 'WebView2 smoke failed'}
 $remove = Join-Path (Split-Path $app) 'uninstall.exe'

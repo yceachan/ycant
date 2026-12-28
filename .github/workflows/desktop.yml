@@ -39,7 +39,8 @@ jobs:
       - name: Checksum
         shell: bash
         run: |
-          cp src-tauri/target/release/bundle/nsis/*0.1.0*setup.exe .
+          version=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          cp "src-tauri/target/release/bundle/nsis/ycant_${version}_x64-setup.exe" .
           sha256sum *.exe > SHA256SUMS
           git rev-parse HEAD > COMMIT
       - run: python -m pip install Pillow==11.3.0
@@ -78,13 +79,15 @@ jobs:
         run: |
           set -euxo pipefail
           dir=src-tauri/target/release/bundle/rpm
+          version=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          package="$dir/ycant-$version-1.x86_64.rpm"
           rpm -ivh "$dir"/*0.0.9*.rpm
-          rpm -Uvh "$dir"/*0.1.0*.rpm
-          rpm -q ycant | grep 0.1.0
+          rpm -Uvh "$package"
+          rpm -q "ycant-$version-1.x86_64"
           GDK_BACKEND=x11 LIBGL_ALWAYS_SOFTWARE=1 WEBKIT_DISABLE_DMABUF_RENDERER=1 WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1 xvfb-run -a -s "-screen 0 1100x900x24" dbus-run-session -- python3 tests/fedora.py /usr/bin/ycant
           rpm -e ycant
           test ! -e /usr/bin/ycant
-          cp "$dir"/*0.1.0*.rpm .
+          cp "$package" .
           sha256sum *.rpm > SHA256SUMS
           echo "$GITHUB_SHA" > COMMIT
       - uses: actions/upload-artifact@v4
@@ -96,3 +99,72 @@ jobs:
             SHA256SUMS
             COMMIT
             fedora.png
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          shared-key: ubuntu
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf libfuse2t64
+      - run: npm ci
+      - run: npm run tauri -- build --ci --bundles deb,appimage
+        env:
+          NO_STRIP: "true"
+      - name: Check packages
+        shell: bash
+        run: |
+          dir=src-tauri/target/release/bundle
+          cp "$dir"/deb/*.deb "$dir"/appimage/*.AppImage .
+          dpkg-deb --info ./*.deb
+          chmod +x ./*.AppImage
+          ./*.AppImage --appimage-extract usr/bin/ycant
+          test -x squashfs-root/usr/bin/ycant
+          sha256sum *.deb *.AppImage > SHA256SUMS
+          echo "$GITHUB_SHA" > COMMIT
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-x86_64
+          path: |
+            *.deb
+            *.AppImage
+            SHA256SUMS
+            COMMIT
+  release:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: [editor, fedora, windows, linux]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          path: packages
+      - name: Publish installers
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(jq -r .version src-tauri/tauri.conf.json)
+          test "$GITHUB_REF_NAME" = "v$version"
+          for dir in packages/*; do
+            (cd "$dir" && test "$(cat COMMIT)" = "$GITHUB_SHA" && sha256sum -c SHA256SUMS) || exit 1
+          done
+          cd packages
+          cp fedora-x86_64/*.rpm windows-x64/*-setup.exe linux-x86_64/*.{deb,AppImage} .
+          sha256sum *.rpm *.exe *.deb *.AppImage > SHA256SUMS
+          echo "$GITHUB_SHA" > COMMIT
+          gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes \
+            *.rpm *.exe *.deb *.AppImage SHA256SUMS COMMIT
