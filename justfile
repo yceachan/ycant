@@ -1,3 +1,7 @@
+set windows-shell := ["cmd.exe", "/d", "/c"]
+
+mod host
+
 # Install locked frontend dependencies on a fresh checkout.
 setup:
     npm ci
@@ -11,25 +15,12 @@ test:
     npm test
     cargo test --manifest-path src-tauri/Cargo.toml --release --locked
 
-[linux]
-rpm:
-    npm run tauri -- build --ci --bundles rpm
-
-# Install or replace the local build with Fedora's package manager.
-[linux]
-install: rpm
-    #!/usr/bin/env bash
-    set -euo pipefail
-    version=$(node -p 'require("./src-tauri/tauri.conf.json").version')
-    package="src-tauri/target/release/bundle/rpm/ycant-$version-1.x86_64.rpm"
-    action=install
-    if rpm -q --quiet "ycant-$version-1.x86_64"; then action=reinstall; fi
-    sudo dnf "$action" "./$package"
+alias package := host::package
+alias install := host::install
+alias uninstall := host::uninstall
 
 [linux]
-uninstall:
-    sudo dnf remove ycant
+alias rpm := host::package
 
 [windows]
-nsis:
-    npm run tauri -- build --ci --bundles nsis
+alias nsis := host::package

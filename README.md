@@ -37,11 +37,17 @@ just setup                  # 首次安装锁定的前端依赖
 just dev                    # 启动桌面开发窗口
 npx playwright install chromium
 just test                   # 浏览器写作流程和 Rust 文件测试
-just rpm                    # Fedora x86_64 打包
-just install                # 构建 RPM，用 sudo dnf 安装或重装当前版本
-just uninstall              # 通过 DNF 卸载
-just nsis                   # Windows x64 打包
+just package                # 为本机打包
+just install                # 构建并安装
+just uninstall              # 卸载本机版本
 ```
+
+[host 模块](host/justfile) 按运行 Just 的系统选择打包和安装方式。根目录的 `just install` 等同于 `just host::install`。安装或卸载前请保存文档并退出 ycant。
+
+| 系统 | 打包 | 安装与卸载 |
+| --- | --- | --- |
+| Fedora x86_64 | RPM，保留 `just rpm` | 使用 `sudo dnf`，已安装相同版本时重装本地 RPM |
+| Windows x64 | NSIS，保留 `just nsis` | 在原生 PowerShell 或 CMD 中运行。静默安装到当前用户，卸载时调用该用户注册的卸载程序 |
 
 也可以用 `npm ci` 和 `npm run tauri -- dev` 直接开发。安装包在 `src-tauri/target/release/bundle/`，CI 附件包含安装包、SHA256SUMS 和 COMMIT。升级测试用同一份程序打包出低版本夹具。
 

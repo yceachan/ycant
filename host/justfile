@@ -1,0 +1,33 @@
+set working-directory := ".."
+set windows-shell := ["cmd.exe", "/d", "/c"]
+
+[linux]
+package:
+    npm run tauri -- build --ci --bundles rpm
+
+# Install or replace the local build with Fedora's package manager.
+[linux]
+install: package
+    #!/usr/bin/env bash
+    set -euo pipefail
+    version=$(node -p 'require("./src-tauri/tauri.conf.json").version')
+    package="src-tauri/target/release/bundle/rpm/ycant-$version-1.x86_64.rpm"
+    action=install
+    if rpm -q --quiet "ycant-$version-1.x86_64"; then action=reinstall; fi
+    sudo dnf "$action" "./$package"
+
+[linux]
+uninstall:
+    sudo dnf remove ycant
+
+[windows]
+package:
+    npm run tauri -- build --ci --bundles nsis
+
+[windows]
+install: package
+    powershell.exe -NoProfile -NonInteractive -File host/windows.ps1 install
+
+[windows]
+uninstall:
+    powershell.exe -NoProfile -NonInteractive -File host/windows.ps1 uninstall
