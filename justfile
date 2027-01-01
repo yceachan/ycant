@@ -31,6 +31,11 @@ alias package := host::package
 alias install := host::install
 alias uninstall := host::uninstall
 
+# Pull the current branch and reinstall from the updated source.
+update:
+    git pull --ff-only
+    @just host::install
+
 [linux]
 alias rpm := host::package
 
