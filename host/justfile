@@ -2,6 +2,14 @@ set working-directory := ".."
 set windows-shell := ["cmd.exe", "/d", "/c"]
 
 [linux]
+doctor:
+    pkg-config --print-errors --modversion webkit2gtk-4.1 gtk+-3.0 openssl librsvg-2.0
+
+[windows]
+doctor:
+    powershell.exe -NoProfile -NonInteractive -File host/windows.ps1 doctor
+
+[linux]
 package:
     npm run tauri -- build --ci --bundles rpm
 

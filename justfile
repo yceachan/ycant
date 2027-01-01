@@ -2,6 +2,18 @@ set windows-shell := ["cmd.exe", "/d", "/c"]
 
 mod host
 
+# List available commands.
+help:
+    @just --list
+
+# Check the build tools before installing frontend dependencies.
+doctor:
+    node --version
+    npm --version
+    rustc --version
+    cargo --version
+    @just host::doctor
+
 # Install locked frontend dependencies on a fresh checkout.
 setup:
     npm ci

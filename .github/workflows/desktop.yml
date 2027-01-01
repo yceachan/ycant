@@ -28,11 +28,16 @@ jobs:
         with:
           workspaces: src-tauri
           cache-on-failure: true
-      - run: npm ci
-      - run: cargo test --manifest-path src-tauri/Cargo.toml --release --locked
       - uses: extractions/setup-just@f8a3cce218d9f83db3a2ecd90e41ac3de6cdfd9b # v3
         with:
           just-version: '1.59.0'
+      - name: Check default help on a fresh checkout
+        run: |
+          just
+          if (Test-Path node_modules) { throw 'Bare just installed dependencies' }
+      - run: just doctor
+      - run: just setup
+      - run: cargo test --manifest-path src-tauri/Cargo.toml --release --locked
       - run: just install
       - run: just uninstall
       - run: npm run tauri -- bundle --ci --bundles nsis -c tests/upgrade.json
@@ -70,7 +75,8 @@ jobs:
         with:
           workspaces: src-tauri
           cache-on-failure: true
-      - run: npm ci
+      - run: just doctor
+      - run: just setup
       - run: cargo test --manifest-path src-tauri/Cargo.toml --release --locked
       - run: just package
       - run: npm run tauri -- bundle --ci --bundles rpm -c tests/upgrade.json

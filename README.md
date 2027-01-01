@@ -36,8 +36,11 @@ ycant "目录/笔记.md"    # 或启动后按 Ctrl+O 打开
 依赖：Node.js 22、稳定版 Rust、[just](https://just.systems/)、[Tauri 2 系统依赖](https://v2.tauri.app/start/prerequisites/)（Fedora 包清单见 [.github/workflows/desktop.yml](.github/workflows/desktop.yml)）。
 
 ```sh
-g clone git@github.com:yceachan/ycant.git
-just doctor                     # see dependence
+git clone https://github.com/yceachan/ycant.git
+cd ycant
+just                            # 查看命令帮助，等同于 just help
+just doctor                     # 检查 Node.js、npm、Rust 和平台构建工具
+just setup                      # 按锁文件安装前端依赖（npm ci）
 just install                    # 退出应用后构建并安装（卸载：just uninstall）
 ```
 
