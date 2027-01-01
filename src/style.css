@@ -478,6 +478,10 @@ code {
   background: var(--wash);
   color: #755342;
 }
+.StrongEmphasis .InlineCode,
+strong code {
+  font-weight: inherit;
+}
 .cm-editor .code-line,
 .cm-editor .editing {
   position: relative;

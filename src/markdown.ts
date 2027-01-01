@@ -1,4 +1,4 @@
-import { parser, GFM } from "@lezer/markdown";
+import { parser, GFM, InlineContext } from "@lezer/markdown";
 import type { SyntaxNode, Tree } from "@lezer/common";
 import { EditorSelection, type Text } from "@codemirror/state";
 import type { Command } from "@codemirror/view";
@@ -12,11 +12,50 @@ export function frontMatter(text: string) {
   return match && /^[^#\s:][^:\n]*:(?:[ \t]|$)/m.test(match[1]) ? match[0] : "";
 }
 
+// Extend only the missing side of a delimiter next to a bracket or
+// backtick. In particular, （**inner**） must keep its normal nesting.
+function strongBoundary(before: string, after: string) {
+  if (/[\p{L}\p{N}]/u.test(before) && /[\p{Ps}\p{Pi}`]/u.test(after))
+    return "open";
+  if (/[\p{Pe}\p{Pf}`]/u.test(before) && /[\p{L}\p{N}]/u.test(after))
+    return "close";
+  // A space before **MMU** still starts a new span.
+  if (
+    /[ \t\u3000]/.test(before) &&
+    /^[\s\p{Pe}\p{Pf}。，、；：！？,.!?;:]?$/u.test(after)
+  )
+    return "spaced";
+}
+
 export const markdown = parser.configure([
   GFM,
   {
     defineNodes: ["InlineMath", "DisplayMath"],
     parseInline: [
+      {
+        name: "StrongBoundary",
+        before: "Emphasis",
+        parse(cx, next, pos) {
+          if (next !== 42 || cx.char(pos + 1) !== 42 || cx.char(pos + 2) === 42)
+            return -1;
+          const side = strongBoundary(
+            cx.slice(pos - 1, pos),
+            cx.slice(pos + 2, pos + 3),
+          );
+          if (!side) return -1;
+          const star = InlineContext.emphasisAsterisk;
+          if (side === "spaced") {
+            // Inner *emphasis* is still unresolved at this point.
+            let index = cx.findOpeningDelimiter(star) ?? -1;
+            for (; index >= 0; index--) {
+              const open = cx.getDelimiterAt(index);
+              if (open?.type === star && open.to - open.from === 2) break;
+            }
+            if (index < 0) return -1;
+          }
+          return cx.addDelimiter(star, pos, pos + 2, side !== "spaced", true);
+        },
+      },
       {
         name: "Math",
         parse(cx, next, pos) {
@@ -42,6 +81,30 @@ export const markdown = parser.configure([
     ],
   },
 ]);
+
+// Marked uses CommonMark boundaries. Translate only matched extended pairs,
+// leaving the source and literal stars in code untouched.
+export function forMarked(source: string) {
+  if (!source.includes("**")) return source;
+  let start = 0,
+    result = "";
+  const boundary = (at: number) =>
+    strongBoundary(source.charAt(at - 1), source.charAt(at + 2));
+  markdown.parse(source).iterate({
+    enter({ node, name, from, to }) {
+      if (name !== "EmphasisMark" || source.slice(from, to) !== "**") return;
+      const pair = node.parent!;
+      const end = boundary(pair.to - 2);
+      if (boundary(pair.from) !== "open" && end !== "close" && end !== "spaced")
+        return;
+      result +=
+        source.slice(start, from) +
+        (from === pair.from ? "<strong>" : "</strong>");
+      start = to;
+    },
+  });
+  return result + source.slice(start);
+}
 
 export function outline(tree: Tree, doc: Text) {
   const items: Heading[] = [];

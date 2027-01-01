@@ -3,6 +3,7 @@ import DOMPurify from "dompurify";
 import { marked } from "marked";
 import { invoke } from "@tauri-apps/api/core";
 import { localImage } from "./links";
+import { forMarked } from "./markdown";
 
 function cells(line: string) {
   return line
@@ -22,7 +23,7 @@ export async function imageData(name: string) {
 
 function render(cell: HTMLElement, value: string, view: EditorView) {
   const fragment = DOMPurify.sanitize(
-    marked.parseInline(value, { async: false }),
+    marked.parseInline(forMarked(value), { async: false }),
     {
       RETURN_DOM_FRAGMENT: true,
       ALLOWED_TAGS: ["em", "strong", "code", "del", "br", "img"],

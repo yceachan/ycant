@@ -116,6 +116,66 @@ try {
   await key("Control+End");
   await page.locator(".link").click({ modifiers: ["Control"] });
   await wait("#name:has-text('b.md')");
+  const address = "**`VA -> PA`（物理地址）**";
+  const prefix = "在指令执行过程中，CPU 始终";
+  const paragraph =
+    prefix +
+    "以当前进程的**虚拟地址（VA）**执行取指（Fetch）与访存（Load、Store）；核内 **MMU** 负责依据 Kernel 在内存中定义的页表规则**，完成 " +
+    address +
+    "的翻译与权限裁决，并利用 **TLB（Translation Lookaside Buffer）**缓存近期翻译结果。";
+  await note(paragraph);
+  await key("Control+Home");
+  assert.deepEqual(await page.locator(".StrongEmphasis").allTextContents(), [
+    "虚拟地址（VA）",
+    "MMU",
+    "VA -> PA（物理地址）",
+    "TLB（Translation Lookaside Buffer）",
+  ]);
+  for (let i = 0; i < prefix.length; i++) await key("ArrowRight");
+  await key("Control+b");
+  assert.equal(await saved(), paragraph.replace("始终", "**始终**"));
+  await key("Control+b");
+  assert.equal(await saved(), paragraph);
+  await type("!");
+  assert.equal(await saved(), paragraph.replace("始终", "始终!"));
+  await note("　Kernel　");
+  await key("Control+Home");
+  await key("Control+b");
+  assert.equal(await saved(), "　Kernel　");
+  await key("ArrowRight");
+  await key("ArrowRight");
+  await key("Control+b");
+  assert.equal(await saved(), "　**Kernel**　");
+  await note(address);
+  await key("Control+End");
+  for (let i = 0; i < 5; i++) await key("ArrowLeft");
+  await key("Control+b");
+  assert.equal(await saved(), "`VA -> PA`（物理地址）");
+  const fetchText =
+    "执行取指（Fetch）与访存（Load、Store）；核内 **MMU** 负责依据 Kernel 在内存中定义的页表规则，完成 ";
+  const mixed = "）**" + fetchText + "**\r\n\r\n完成" + address + "转换";
+  await note(mixed);
+  await key("Control+Home");
+  assert.equal(
+    await page.locator(".StrongEmphasis").first().textContent(),
+    fetchText.replace("**MMU**", "MMU"),
+  );
+  assert.ok(
+    await page
+      .locator(".StrongEmphasis .InlineCode")
+      .evaluate((el) => Number(getComputedStyle(el).fontWeight) >= 600),
+  );
+  assert.equal(await saved(), mixed);
+  await note("开头\n\n");
+  await key("Control+End");
+  await type("**全角 *空格*　");
+  await page.keyboard.type("**");
+  await key("Control+Home");
+  assert.equal(
+    await page.locator(".StrongEmphasis").textContent(),
+    "全角 空格　",
+  );
+  assert.equal(await saved(), "开头\n\n**全角 *空格*　**");
   await note(
     "top\n\n[网页](https://example.org) [锚点](#hello-world)\n\n# Hello World",
   );
@@ -498,7 +558,9 @@ try {
   await note(
     "# 学术笔记\n\n出处[^1]\n\n[^1]: 资料来源\n\n[TOC]\n\n$\\alpha + 1$\n\n```mermaid\nflowchart LR\nA --> B\n```\n\n<script>throw Error('unsafe')</script>\n\n" +
       "正文\n\n".repeat(120) +
-      "尾页",
+      "尾页\n\n" +
+      mixed +
+      "\n\n`**示例 **`",
   );
   await wait(".diagram svg");
   for (const kind of ["svg", "png"]) {
@@ -523,6 +585,15 @@ try {
   ])
     assert.ok(html.includes(text), text);
   assert.doesNotMatch(html, /<script/);
+  assert.ok(html.includes("<strong>执行取指"));
+  assert.ok(html.includes("<strong>MMU</strong>"));
+  assert.ok(html.includes("完成 </strong>"));
+  assert.ok(
+    html.includes(
+      "完成<strong><code>VA -&gt; PA</code>（物理地址）</strong>转换",
+    ),
+  );
+  assert.ok(html.includes("<code>**示例 **</code>"));
   await page.evaluate(
     () =>
       (window.print = () =>

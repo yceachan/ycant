@@ -6,7 +6,7 @@ import {
   acceptCompletion,
   completionStatus,
 } from "@codemirror/autocomplete";
-import type { Tree } from "@lezer/common";
+import type { SyntaxNode, Tree } from "@lezer/common";
 import { markdown } from "./markdown";
 
 const languages =
@@ -39,6 +39,50 @@ function surround(mark: string): Command {
     return true;
   };
 }
+
+const words = new Intl.Segmenter("zh", { granularity: "word" });
+
+function bold(tree: () => Tree): Command {
+  const selected = surround("**");
+  return (view) => {
+    const { doc, selection } = view.state;
+    if (!selection.main.empty) return selected(view);
+    const pos = selection.main.head;
+    for (const side of [-1, 1] as const) {
+      let node: SyntaxNode | null = tree().resolveInner(pos, side);
+      while (node && node.name !== "StrongEmphasis") node = node.parent;
+      if (node) {
+        view.dispatch({
+          changes: [
+            { from: node.from, to: node.firstChild!.to },
+            { from: node.lastChild!.from, to: node.to },
+          ],
+          userEvent: "input.format",
+        });
+        return true;
+      }
+    }
+
+    const line = doc.lineAt(pos);
+    const segments = words.segment(line.text);
+    const offset = pos - line.from;
+    // At a word boundary, prefer the word just typed.
+    let word = segments.containing(offset - 1);
+    if (!word?.isWordLike) word = segments.containing(offset);
+    if (!word?.isWordLike) return true;
+    const from = line.from + word.index;
+    view.dispatch({
+      changes: [
+        { from, insert: "**" },
+        { from: from + word.segment.length, insert: "**" },
+      ],
+      selection: { anchor: pos + 2 },
+      userEvent: "input.format",
+    });
+    return true;
+  };
+}
+
 function heading(level: number): Command {
   return (view) => {
     const row = view.state.doc.lineAt(view.state.selection.main.head);
@@ -70,7 +114,7 @@ function link(view: EditorView) {
 export function author(tree: () => Tree, plain: () => boolean) {
   return [
     keymap.of([
-      { key: "Mod-b", run: surround("**") },
+      { key: "Mod-b", run: bold(tree) },
       { key: "Mod-i", run: surround("*") },
       { key: "Mod-Shift-x", run: surround("~~") },
       { key: "Mod-k", run: link },

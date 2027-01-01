@@ -3,7 +3,7 @@ import { render } from "pele-elk-enhance";
 import DOMPurify from "dompurify";
 import { marked } from "marked";
 import katex from "katex";
-import { frontMatter, markdown } from "./markdown";
+import { forMarked, frontMatter, markdown } from "./markdown";
 import { imageBlob } from "./images";
 
 async function save(name: string, kind: string, blob: Blob) {
@@ -82,7 +82,7 @@ async function article(text: string) {
   const host = document.createElement("article");
   host.className = "output";
   host.innerHTML = DOMPurify.sanitize(
-    marked.parse(md + source.slice(start), { async: false }),
+    marked.parse(forMarked(md + source.slice(start)), { async: false }),
     {
       ALLOWED_TAGS: [
         "h1",
