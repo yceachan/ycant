@@ -8,54 +8,34 @@
     <link rel="icon" href="/mark.svg" />
   </head>
   <body>
-    <header>
-      <nav aria-label="文件操作">
+    <header data-tauri-drag-region="deep">
+      <nav aria-label="应用菜单">
+        <img
+          src="/mark.svg"
+          alt="ycant"
+          width="21"
+          height="21"
+          draggable="false"
+        />
+        <button id="menu-toggle" popovertarget="groups" title="菜单"></button>
+        <div id="groups"></div>
+      </nav>
+      <strong id="name"></strong>
+      <nav aria-label="常用操作">
         <button
           id="sidebar"
           aria-controls="panel"
           title="切换侧栏 Ctrl+Shift+L"
         ></button>
-        <i></i>
-        <button id="new" title="新建 Ctrl+N"></button>
-        <button id="open" title="打开 Ctrl+O"></button>
-        <button id="save" title="保存 Ctrl+S"></button>
-        <button id="as" title="另存为 Ctrl+Shift+S"></button>
-      </nav>
-      <strong id="name"></strong>
-      <nav aria-label="编辑">
-        <button id="undo" title="撤销 Ctrl+Z"></button>
-        <button id="redo" title="重做 Ctrl+Shift+Z"></button>
-        <i></i>
-        <button id="upload" title="选择图片并上传到 PicGo"></button>
-        <button
-          id="images"
-          aria-label="图片菜单"
-          popovertarget="image-menu"
-        ></button>
-        <div id="image-menu" popover>
-          <button id="upload-all">上传所有图片</button>
-          <small>仅上传本文档中的本地图片</small>
-        </div>
         <button id="find" title="查找 Ctrl+F"></button>
-        <button id="more" popovertarget="tools" title="更多操作">···</button>
         <button id="mode" aria-pressed="false" title="切换源码 Ctrl+/"></button>
+        <div id="caption" hidden>
+          <button id="minimize" title="最小化"></button>
+          <button id="maximize" title="最大化"></button>
+          <button id="quit" title="关闭窗口"></button>
+        </div>
       </nav>
     </header>
-    <div id="tools" class="context-menu" popover>
-      <button data-command="reading">阅读与排版</button>
-      <button data-command="focus">专注模式　F8</button>
-      <button data-command="fullscreen">切换全屏　F11</button>
-      <button data-command="html">导出 HTML</button>
-      <button data-command="pdf">导出 PDF</button>
-      <button data-command="print">打印　Ctrl+Shift+P</button>
-      <button data-command="check-links">检查图片与链接</button>
-      <button id="autosave" data-command="autosave">自动保存</button>
-      <button data-command="history">历史版本</button>
-      <button data-command="recover">恢复草稿</button>
-      <button data-command="tab">新建标签页　Ctrl+T</button>
-      <button data-command="quick">最近与快速打开　Ctrl+P</button>
-      <button data-command="full-search">文件夹搜索　Ctrl+Shift+F</button>
-    </div>
     <div id="conflict" role="alert" hidden>
       <span>文件已在外部修改。恢复将放弃本地修改，保存将覆盖磁盘版本。</span>
       <button id="compare">对比</button>
@@ -83,17 +63,23 @@
           <button id="outline" role="tab" aria-controls="headings">大纲</button>
         </div>
         <section role="tabpanel" id="tree" aria-labelledby="files" hidden>
-          <div class="folder-tools">
-            <button id="folder" title="打开文件夹">
-              <span>打开文件夹</span>
-            </button>
-            <button id="reload" title="刷新目录" aria-label="刷新目录"></button>
+          <div class="folder-tools" hidden>
+            <button id="folder" title="打开工作区"><span></span></button>
+            <button id="reload" title="刷新目录"></button>
           </div>
-          <div class="actions">
-            <button id="quick">快速打开</button
-            ><button id="full-search">全文搜索</button>
+          <div id="empty-tree">
+            <button id="pick">打开工作区</button>
+            <button id="quick">快速打开 <kbd>Ctrl+P</kbd></button>
           </div>
           <div id="entries"></div>
+        </section>
+        <section id="workspace-search" aria-label="工作区全文搜索" hidden>
+          <div>
+            <strong>工作区全文搜索</strong
+            ><button id="exit-search" title="返回文件树"></button>
+          </div>
+          <input type="search" placeholder="搜索正文" aria-label="搜索正文" />
+          <div class="results"></div>
         </section>
         <section
           role="tabpanel"

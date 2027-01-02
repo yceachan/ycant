@@ -1,20 +1,10 @@
 import type { ChangeDesc } from "@codemirror/state";
-import { library } from "./library";
+import { displayPath, library } from "./library";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import {
   createElement,
-  PanelLeft,
-  FilePlus,
+  X,
   FolderOpen,
-  Save,
-  SaveAll,
-  ImageUp,
-  ChevronDown,
-  Images,
-  Undo2,
-  Redo2,
-  Search,
-  CodeXml,
   RefreshCw,
   FileText,
   ChevronRight,
@@ -40,18 +30,8 @@ export function navigation(
   fail: (message: string) => void,
 ) {
   for (const [id, icon] of Object.entries({
-    sidebar: PanelLeft,
-    new: FilePlus,
-    open: FolderOpen,
-    save: Save,
-    as: SaveAll,
-    undo: Undo2,
-    redo: Redo2,
-    upload: ImageUp,
-    images: ChevronDown,
-    "upload-all": Images,
-    find: Search,
-    mode: CodeXml,
+    pick: FolderOpen,
+    "exit-search": X,
     folder: FolderOpen,
     reload: RefreshCw,
   })) {
@@ -60,6 +40,8 @@ export function navigation(
     if (button.title)
       button.setAttribute("aria-label", button.title.split(" Ctrl")[0]);
   }
+  const searchPanel = get("workspace-search"),
+    tabs = document.querySelector<HTMLElement>('#panel [role="tablist"]')!;
   const panel = get("panel"),
     narrow = matchMedia("(max-width: 720px)");
   const splitter = get("splitter");
@@ -89,7 +71,8 @@ export function navigation(
   let expandedPanel = !narrow.matches;
   const show = () => {
     panel.hidden =
-      !expandedPanel || (get("tree").hidden && get("outline").hidden);
+      !expandedPanel ||
+      (searchPanel.hidden && get("tree").hidden && get("outline").hidden);
     get("sidebar").setAttribute("aria-expanded", String(!panel.hidden));
   };
   const setExpanded = (expanded: boolean) => {
@@ -97,7 +80,9 @@ export function navigation(
     show();
   };
   narrow.onchange = () => setExpanded(!narrow.matches);
-  function tab(files: boolean) {
+  function tab(files: boolean, reload = true) {
+    tabs.hidden = false;
+    searchPanel.hidden = true;
     get("tree").hidden = !files;
     get("headings").hidden = files || get("outline").hidden;
     for (const id of ["files", "outline"]) {
@@ -106,7 +91,8 @@ export function navigation(
       button.setAttribute("aria-selected", String(active));
       button.tabIndex = active ? 0 : -1;
     }
-    if (files) void refresh();
+    if (files && reload) void refresh();
+    show();
   }
   tab(false);
   for (const id of ["files", "outline"]) {
@@ -123,23 +109,53 @@ export function navigation(
       }
     };
   }
-  document.querySelector("main")!.addEventListener("pointerdown", () => {
+  function dismissOverlay() {
     if (narrow.matches) setExpanded(false);
-  });
+  }
+  document
+    .querySelector("main")!
+    .addEventListener("pointerdown", dismissOverlay);
   const root = get("entries");
   const tools = library(
-    open,
+    (path, line, newTab, recent) => {
+      dismissOverlay();
+      open(path, line, newTab, recent);
+    },
     () => {
       tab(true);
       setExpanded(true);
     },
     moved,
     fail,
+    {
+      "打开工作区…": pick,
+      "快速打开\tCtrl+P": () => tools.quick(),
+      "工作区全文搜索\tCtrl+Shift+F": search,
+    },
   );
-  let watched = "",
+  let workspace = "",
+    watched = "",
     timer = 0;
-  get("quick").onclick = () => void tools.search(false);
-  get("full-search").onclick = () => void tools.search(true);
+  get("quick").onclick = tools.quick;
+  get("tree").oncontextmenu = (e) => tools.menu(e, workspace, true, true);
+  async function pick() {
+    if (await refresh(true)) {
+      tab(true, false);
+      setExpanded(true);
+    }
+  }
+  async function search() {
+    const dir = await refresh();
+    if (dir === null) {
+      if (!(await refresh(true))) return;
+    } else if (!dir) return;
+    tabs.hidden = true;
+    get("tree").hidden = get("headings").hidden = true;
+    searchPanel.hidden = false;
+    setExpanded(true);
+    tools.search();
+  }
+  get("exit-search").onclick = () => tab(true);
   let file = "",
     revision = 0;
   const expanded = new Set<string>();
@@ -188,7 +204,7 @@ export function navigation(
         row.onclick = (event) => {
           if (entry.path !== file)
             open(entry.path, 0, event.ctrlKey || event.metaKey);
-          if (narrow.matches) setExpanded(false);
+          dismissOverlay();
         };
       }
     }
@@ -200,15 +216,23 @@ export function navigation(
         pick,
         path: null,
       });
-      if (request !== revision || !dir) return;
-      if (pick) expanded.clear();
+      if (request !== revision) return;
+      if (!dir) return null;
+      if (workspace !== dir.path) {
+        expanded.clear();
+        workspace = dir.path;
+        if (!searchPanel.hidden) void tools.refreshSearch();
+      }
+      get("empty-tree").hidden = true;
+      get("folder").parentElement!.hidden = false;
       get("folder").querySelector("span")!.textContent =
         dir.path.split(/[\\/]/).at(-1) || dir.path;
-      get("folder").title = "打开文件夹 · " + dir.path;
+      get("folder").title = "打开工作区 · " + displayPath(dir.path);
       populate(root, dir);
-      root.oncontextmenu = (e) => tools.menu(e, dir.path, true, true);
-      get("folder").oncontextmenu = root.oncontextmenu;
-      if (pick) await invoke("recent", { remember: true });
+      if (pick)
+        await invoke("recent", { remember: true }).catch((e) =>
+          fail(String(e)),
+        );
       if (watched !== dir.path) {
         const channel = new Channel<string | null>((error) => {
           if (error) return fail(error);
@@ -216,14 +240,19 @@ export function navigation(
           if (!get("tree").hidden)
             timer = window.setTimeout(() => void refresh(), 180);
         });
-        await invoke("watch_tree", { channel });
-        watched = dir.path;
+        try {
+          await invoke("watch_tree", { channel });
+          watched = dir.path;
+        } catch (e) {
+          fail(String(e));
+        }
       }
+      return dir;
     } catch (e) {
       fail(String(e));
     }
   }
-  get("folder").onclick = () => void refresh(true);
+  get("pick").onclick = get("folder").onclick = pick;
   get("reload").onclick = () => void refresh();
   const list = get("headings");
   let headings: Heading[] = [];
@@ -253,7 +282,7 @@ export function navigation(
     label.textContent = label.title = h.text;
     label.onclick = () => {
       jump(h.pos);
-      if (narrow.matches) setExpanded(false);
+      dismissOverlay();
     };
     row.append(label);
     labels.push(label);
@@ -282,16 +311,23 @@ export function navigation(
   }
 
   return {
-    search: tools.search,
+    dismissOverlay,
+    quick: tools.quick,
+    search,
+    pick,
+    show(id: string) {
+      tab(id === "files");
+      setExpanded(true);
+    },
     collapsed: () => Array.from(collapsed),
     toggle() {
       const opening = panel.hidden;
-      if (opening && !headings.length) tab(true);
+      if (opening && !headings.length && searchPanel.hidden) tab(true);
       setExpanded(opening);
     },
     current(path: string) {
       file = path;
-      if (!get("tree").hidden) void refresh();
+      if (!get("tree").hidden || !searchPanel.hidden) void refresh();
     },
     highlight,
     update(
@@ -308,7 +344,7 @@ export function navigation(
       labels = [];
       list.replaceChildren();
       get("outline").hidden = !items.length;
-      list.hidden = !items.length || !get("tree").hidden;
+      list.hidden = !items.length || !get("tree").hidden || !searchPanel.hidden;
       show();
       const stack = [{ level: 0, group: list }];
       for (const [i, h] of items.entries()) {

@@ -13,6 +13,7 @@
     "windows": [
       {
         "title": "ycant",
+        "decorations": false,
         "dragDropEnabled": false,
         "width": 980,
         "height": 780,

@@ -120,7 +120,18 @@ try {
   }
   const wait = (selector) => page.waitForSelector(selector);
   const key = (k) => page.keyboard.press(k);
-  const click = (id) => page.locator("#" + id).click();
+  async function click(id) {
+    const menu = ["open", "save", "new", "as"].includes(id)
+      ? "文件"
+      : ["undo", "redo"].includes(id)
+        ? "编辑"
+        : ["upload", "upload-all"].includes(id)
+          ? "工具"
+          : null;
+    if (!menu) return page.locator("#" + id).click();
+    await page.locator("#groups > button", { hasText: menu }).click();
+    await page.locator('[data-command="' + id + '"]').click();
+  }
   async function copySelection() {
     await key("Control+c");
     return page.evaluate(() => navigator.clipboard.readText());
@@ -185,7 +196,7 @@ try {
   await click("as");
   assert.equal(await page.evaluate(() => saved), edited + "中中");
   await click("find");
-  await wait(".cm-search");
+  await wait(".find-panel [main-field]:focus");
   await key("Escape");
   await click("new");
   await wait(".cm-placeholder");
@@ -459,7 +470,6 @@ try {
     .replace("old.md", "new.md")
     .replace("test.jpg", "updated.jpg");
   assert.equal(await page.evaluate(() => saved), changed);
-  await click("images");
   await click("upload-all");
   await wait("#status.error");
   assert.match(
@@ -847,7 +857,7 @@ try {
   await changeDisk("重载正文");
   await wait(".cm-line:has-text('重载正文')");
   await page.evaluate(() => window.resume());
-  await wait("#upload:enabled");
+  await page.waitForSelector("#upload:enabled", { state: "attached" });
   await click("save");
   assert.equal(await page.evaluate(() => saved), "重载正文");
   console.log(

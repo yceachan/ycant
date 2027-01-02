@@ -116,12 +116,20 @@ fn search(root: &Path, dir: &Path, q: &str, full: bool, results: &mut Vec<Hit>) 
         let text = fs::read_to_string(&e.path)
             .map_err(|err| io::Error::new(err.kind(), format!("{label} · {err}")))?;
         for (i, line) in text.lines().enumerate() {
-            if line.to_lowercase().contains(q) {
+            let lower = line.to_lowercase();
+            if let Some(offset) = lower.find(q) {
+                let start = lower[..offset].chars().count().saturating_sub(32);
                 results.push(Hit {
                     path: e.path.clone(),
                     label: label.clone(),
                     line: i + 1,
-                    snippet: line.trim().chars().take(180).collect(),
+                    snippet: line
+                        .chars()
+                        .skip(start)
+                        .take(180)
+                        .collect::<String>()
+                        .trim()
+                        .to_owned(),
                 });
                 if results.len() >= 200 {
                     break;
@@ -137,13 +145,13 @@ pub async fn search_notes(
     query: String,
     full: bool,
 ) -> Result<Vec<Hit>, String> {
-    let root = current
-        .0
-        .lock()
-        .unwrap()
-        .root
-        .clone()
-        .ok_or("请先打开文件夹")?;
+    let Some(root) = current.0.lock().unwrap().root.clone() else {
+        return if full {
+            Err("请先打开工作区".into())
+        } else {
+            Ok(Vec::new())
+        };
+    };
     tauri::async_runtime::spawn_blocking(move || {
         let mut results = Vec::new();
         search(&root, &root, &query.to_lowercase(), full, &mut results)
@@ -249,11 +257,16 @@ mod tests {
         assert_eq!(hits[0].line, 2);
         assert_eq!(hits[0].path, c);
         hits.clear();
+        let long_line = format!("{}MMU映射", "前文".repeat(180));
+        fs::write(&c, &long_line).unwrap();
+        search(&root, &root, "mmu", true, &mut hits).unwrap();
+        assert!(hits[0].snippet.contains("MMU映射"));
+        hits.clear();
         search(&root, &root, "新名", false, &mut hits).unwrap();
         assert_eq!(hits.len(), 1);
         let saved = change(&root, &c, "delete", "").unwrap();
         assert!(!c.exists());
-        assert_eq!(fs::read_to_string(saved).unwrap(), "a\n查找正文");
+        assert_eq!(fs::read_to_string(saved).unwrap(), long_line);
     }
 }
 

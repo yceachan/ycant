@@ -46,6 +46,7 @@ try {
             if (a.address === "lost.md") throw Error("不存在");
             return;
           case "open_note":
+            if (window.emptyWorkspace) return null;
             return { path: "/notes/a.md", text: window.disk };
           case "watch_note":
             window.changed = a.onChange.onmessage;
@@ -68,11 +69,17 @@ try {
           case "new_note":
             return;
           case "recent":
+            if (window.emptyWorkspace)
+              return {
+                files: ["\\\\?\\C:\\笔记\\面经.md"],
+                folders: ["/notes"],
+              };
             return { files: ["/notes/a.md"], folders: ["/notes"] };
           case "activate_note":
           case "watch_tree":
             return;
           case "search_notes":
+            if (window.emptyWorkspace) return [];
             return [
               {
                 path: "/notes/b.md",
@@ -82,6 +89,8 @@ try {
               },
             ];
           case "folder":
+            if (a.pick) window.emptyWorkspace = false;
+            if (window.emptyWorkspace) return null;
             return { path: "/notes", entries: [] };
           default:
             throw Error(cmd);
@@ -96,7 +105,7 @@ try {
   const wait = (s) => page.waitForSelector(s);
   async function note(t) {
     await page.evaluate((value) => (window.disk = value), t);
-    await click("#open");
+    await key("Control+o");
     await wait(".cm-content");
   }
   async function saved() {
@@ -354,16 +363,20 @@ try {
     await saved(),
     "表格\n\n| 甲 | 乙 |\n| --- | --- |\n| ![图](https://images.example/a.png) | last |\n\n结束",
   );
-  await click("#open");
+  await key("Control+o");
   await wait("td:has-text('last')");
   assert.ok(
     await page.locator("td img").evaluate((img) => img.naturalWidth > 0),
   );
   console.log("Cell editing, image, navigation and table structure passed");
   await key("Control+Shift+f");
-  await page.locator("dialog input").fill("目标");
+  await page.locator("#workspace-search input").fill("目标");
   await click(".results button");
   await wait("#count:has-text('第 3 行')");
+  await wait("#workspace-search mark:has-text('目标')");
+  await click("#exit-search");
+  await wait("#tree");
+  await click("#sidebar");
   await key("Control+End");
   await type("草稿");
   await key("Control+t");
@@ -374,15 +387,22 @@ try {
   await click("#tabs button:has-text('未命名')");
   await wait(".cm-line:has-text('另一份')");
   await key("Control+p");
-  await wait(".results button:has-text('最近')");
-  await wait(".results button:has-text('目录')");
+  await wait(".quick-open .result-heading:has-text('最近打开')");
+  await wait(".quick-open .result-heading:has-text('最近工作区')");
   await key("Escape");
   console.log("Search and draft tab switching passed");
   await key("Control+w");
   await page.waitForSelector("#tabs", { state: "hidden" });
   await note("版本一");
   const tool = async (action) => {
-    await click("#more");
+    const category =
+      action === "reading"
+        ? "视图"
+        : ["check-links", "upload"].includes(action)
+          ? "工具"
+          : "文件";
+    await click('#groups > button:has-text("' + category + '")');
+    if (action === "html") await click('[data-command="export"]');
     await click('[data-command="' + action + '"]');
   };
   await tool("autosave");
@@ -427,7 +447,7 @@ try {
   await page.evaluate(() => (window.choice = "放弃修改"));
   await note("start");
   await key("Control+End");
-  await click("#upload");
+  await tool("upload");
   await wait("#retry-upload");
   await type("!");
   await page.evaluate(() => (window.retry = true));
@@ -438,7 +458,7 @@ try {
   assert.equal(await saved(), "start!![图片](https://example.org/test.png)");
   assert.equal(await page.evaluate(() => window.picks), 1);
   await page.evaluate(() => (window.delay = true));
-  await click("#upload");
+  await tool("upload");
   await page.waitForFunction(() => window.pending);
   await wait("#upload-progress");
   await click("#cancel-upload");
@@ -537,7 +557,9 @@ try {
   await key("Escape");
   await page.emulateMedia({ colorScheme: "light" });
   await wait("html[data-theme=light]");
+  await key("Control+Shift+l");
   await note("# Long\n\n## Section\n\n" + "文字\n\n".repeat(150) + "末行");
+  await click("#outline");
   await click(".fold");
   await page.locator(".cm-content").focus();
   await key("Control+End");
@@ -603,6 +625,91 @@ try {
   await tool("print");
   await page.waitForFunction(() => window.printText?.includes("尾页"));
   console.log("HTML, Mermaid SVG/PNG and full-document print passed");
+  await note("menu");
+  const edit = async (action) => {
+    await click("#groups > button:has-text('编辑')");
+    await click('[data-command="' + action + '"]');
+  };
+  await edit("select-all");
+  await edit("bold");
+  assert.equal(await saved(), "**menu**");
+  await edit("copy");
+  await key("Control+End");
+  await edit("paste");
+  await wait("#count:has-text('12 字符')");
+  assert.equal(await saved(), "**menu**menu");
+  await note("MMU mmu MMU");
+  await key("Control+Home");
+  for (let i = 0; i < 3; i++) await key("Shift+ArrowRight");
+  const top = async () =>
+    (await page.locator(".cm-line").first().boundingBox()).y;
+  const before = await top();
+  await key("Control+f");
+  await wait(".find-panel [main-field]:focus");
+  assert.equal(await page.inputValue("[main-field]"), "MMU");
+  await wait(".find-panel output:has-text('1/3')");
+  await key("Enter");
+  await wait(".find-panel output:has-text('2/3')");
+  await key("Shift+Enter");
+  await wait(".find-panel output:has-text('1/3')");
+  await click('[title="区分大小写"]');
+  await wait(".find-panel output:has-text('1/2')");
+  await key("Control+h");
+  assert.equal(await top(), before);
+  await page.locator('[placeholder="替换为"]').fill("地址");
+  await click('.find-panel button:has-text("全部替换")');
+  await key("Escape");
+  await wait(".cm-content:focus");
+  assert.equal(await saved(), "地址 mmu 地址");
+  await page.setViewportSize({ width: 400, height: 500 });
+  await click("#menu-toggle");
+  await click("#groups > button:has-text('搜索')");
+  await click('[data-command="find"]');
+  await wait(".find-panel [main-field]:focus");
+  assert.equal(await page.locator(".find-panel").count(), 1);
+  assert.ok(
+    await page
+      .locator(".find-panel")
+      .evaluate((el) => el.scrollWidth <= el.clientWidth),
+  );
+  await key("Escape");
+  await page.setViewportSize({ width: 980, height: 700 });
+  console.log("Floating find, navigation, replace and compact menu passed");
+
+  await page.addInitScript(() => {
+    window.emptyWorkspace = true;
+  });
+  await page.reload();
+  await wait(".cm-content:focus");
+  await click("#sidebar");
+  await wait("#empty-tree");
+  const tree = page.locator("#tree");
+  await tree.click({ button: "right", position: { x: 10, y: 60 } });
+  await click('.context-menu:popover-open button:has-text("快速打开")');
+  await wait('.quick-open button:has-text("面经.md")');
+  assert.doesNotMatch(
+    await page.locator(".quick-open").innerText(),
+    /\\\\\?\\/,
+  );
+  await key("ArrowDown");
+  await wait(".quick-open input:focus");
+  await type("面经");
+  await wait(".quick-open mark");
+  await key("Escape");
+  await tree.click({ button: "right", position: { x: 10, y: 60 } });
+  await click('.context-menu:popover-open button:has-text("工作区全文搜索")');
+  await wait("#workspace-search input:focus");
+  assert.equal(await page.evaluate(() => window.emptyWorkspace), false);
+  await click("#exit-search");
+  await wait("#folder");
+  assert.equal(await page.locator("#quick").isVisible(), false);
+  await tree.click({ button: "right", position: { x: 10, y: 80 } });
+  for (const label of ["快速打开", "工作区全文搜索", "新建笔记"])
+    await wait('.context-menu:popover-open button:has-text("' + label + '")');
+  await key("Escape");
+  console.log(
+    "Empty tree, recent Windows paths, workspace selection and context menus passed",
+  );
   assert.deepEqual(errors, []);
 } finally {
   await browser.close();

@@ -72,13 +72,16 @@ export function context(event: MouseEvent, items: Record<string, () => void>) {
     { signal: events.signal },
   );
   menu.className = "context-menu";
-  for (const [label, action] of Object.entries(items))
-    menu.append(
-      button(label, () => {
-        menu.hidePopover();
-        action();
-      }),
-    );
+  for (const [label, action] of Object.entries(items)) {
+    const [name, shortcut] = label.split("\t");
+    const item = button(name, () => {
+      menu.hidePopover();
+      action();
+    });
+    if (shortcut)
+      item.appendChild(document.createElement("kbd")).textContent = shortcut;
+    menu.append(item);
+  }
   document.body.append(menu);
   menu.ontoggle = () => {
     if (!menu.matches(":popover-open")) {

@@ -29,7 +29,7 @@
 ycant "目录/笔记.md"    # 或启动后按 Ctrl+O 打开
 ```
 
-> 常用快捷键：`Ctrl+P` 切文件 · `Ctrl+Shift+F` 搜目录 · `Ctrl+/` 源码模式 · `Ctrl+Shift+L` 侧栏 · `F8` 专注 · `F11` 全屏 · `Ctrl+Shift+P` 打印。完整用法见 [写作指南](docs/writing.md)；图床上传直接复用 `PATH` 中的 PicGo CLI 3。
+> 常用快捷键：`Ctrl+P` 切文件 · `Ctrl+Shift+F` 工作区全文搜索 · `Ctrl+/` 源码模式 · `Ctrl+Shift+L` 侧栏 · `F8` 专注 · `F11` 全屏 · `Ctrl+Shift+P` 打印。完整用法见 [写作指南](docs/writing.md)；图床上传直接复用 `PATH` 中的 PicGo CLI 3。
 
 ### From Source
 

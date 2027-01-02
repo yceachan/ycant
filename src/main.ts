@@ -8,7 +8,12 @@ import { preferences, focusMode, fullscreen, count, center } from "./reading";
 import { checkLinks, pasteRich, imageMenu } from "./images";
 import { EditorState, Transaction } from "@codemirror/state";
 import { closeBrackets, closeBracketsKeymap } from "@codemirror/autocomplete";
-import { EditorView, keymap, placeholder } from "@codemirror/view";
+import {
+  EditorView,
+  keymap,
+  placeholder,
+  runScopeHandlers,
+} from "@codemirror/view";
 import {
   defaultKeymap,
   history,
@@ -18,7 +23,10 @@ import {
   redo,
   indentWithTab,
 } from "@codemirror/commands";
-import { openSearchPanel, search, searchKeymap } from "@codemirror/search";
+import { searchKeymap } from "@codemirror/search";
+import { documentSearch, find } from "./find";
+import { titlebar } from "./titlebar";
+import { displayPath } from "./library";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Channel, invoke, isTauri } from "@tauri-apps/api/core";
 import {
@@ -90,6 +98,13 @@ async function openAt(path: string, line = 0, add = false, recent = false) {
   if (file === path && line > 0 && line <= view.state.doc.lines)
     jump(view.state.doc.line(line).from);
 }
+titlebar(
+  (action) => {
+    view.focus();
+    void run(action);
+  },
+  (e) => status(String(e), true),
+);
 const nav = navigation(
   openAt,
   async (old, dest) => {
@@ -184,7 +199,7 @@ let timer: number;
 let saveTimer = 0;
 let autosave = localStorage.getItem("autosave") === "on";
 function setAuto() {
-  get("autosave").textContent = "自动保存 · " + (autosave ? "开启" : "关闭");
+  get("autosave").setAttribute("aria-pressed", String(autosave));
 }
 setAuto();
 function storageError(e: unknown) {
@@ -320,7 +335,7 @@ function status(message = "", failed = false) {
   const title = file.split(/[\\/]/).at(-1) || "未命名";
   document.title = (needsSave() ? "● " : "") + title + " — ycant";
   get("name").textContent = (needsSave() ? "● " : "") + title;
-  get("name").title = file;
+  get("name").title = displayPath(file);
   documents.draw(get("name").textContent!);
   get("status").textContent =
     message ||
@@ -363,7 +378,7 @@ function load(note: Note = { path: "", text: "" }, state?: Snapshot) {
         history(),
         codeFolding(),
         closeBrackets(),
-        search({ top: true }),
+        documentSearch,
         rendering.author,
         rendering.codeSelection,
         placeholder("开始写作…"),
@@ -616,7 +631,6 @@ function localImages() {
   return images.values();
 }
 async function uploadAll() {
-  get("image-menu").hidePopover();
   if (busy) return;
   const names = new Set(Array.from(localImages(), (image) => image.name));
   if (!names.size) return status("没有需要上传的本地图片");
@@ -724,13 +738,23 @@ async function run(action: string, path?: string) {
   if (action === "upload" && !busy)
     return upload(view.state.selection.main.head);
   if (action === "upload-all") return uploadAll();
+  if (
+    ["sidebar", "workspace", "files", "outline", "full-search"].includes(action)
+  )
+    focusMode(false);
   if (action === "sidebar") {
     nav.toggle();
     return;
   }
   if (busy) return;
-  if (action === "quick" || action === "full-search")
-    return nav.search(action === "full-search");
+  if (action === "workspace") return nav.pick();
+  if (action === "files" || action === "outline") return nav.show(action);
+  if (action === "quick") return nav.quick();
+  if (action === "full-search") return nav.search();
+  if (action === "find" || action === "replace") {
+    nav.dismissOverlay();
+    return find(view, action === "replace");
+  }
   if (action === "select" && Number(path) === documents.active) return;
   if (action === "close-tab" && documents.count === 1) action = "new";
   if (action === "check-links")
@@ -856,7 +880,52 @@ async function run(action: string, path?: string) {
     if (action === "mode") mode();
     if (action === "undo") undo(view);
     if (action === "redo") redo(view);
-    if (action === "find") openSearchPanel(view);
+    if (action === "cut" || action === "copy") {
+      if (!document.execCommand(action)) status("无法访问剪贴板", true);
+    }
+    if (action === "paste") {
+      const clipboardData = new DataTransfer();
+      for (const item of await navigator.clipboard.read()) {
+        for (const type of item.types) {
+          if (type === "text/plain" || type === "text/html")
+            clipboardData.setData(
+              type,
+              await (await item.getType(type)).text(),
+            );
+          else if (type === "image/png")
+            clipboardData.items.add(
+              new File([await item.getType(type)], "image.png", { type }),
+            );
+        }
+      }
+      if (clipboardData.items.length)
+        view.contentDOM.dispatchEvent(
+          new ClipboardEvent("paste", {
+            clipboardData,
+            bubbles: true,
+            cancelable: true,
+          }),
+        );
+    }
+    const key = (
+      {
+        bold: "b",
+        italic: "i",
+        strike: "X",
+        link: "k",
+        "select-all": "a",
+      } as Record<string, string>
+    )[action];
+    if (key)
+      runScopeHandlers(
+        view,
+        new KeyboardEvent("keydown", {
+          key,
+          ctrlKey: true,
+          shiftKey: key === "X",
+        }),
+        "editor",
+      );
     if (action === "close") {
       if (documents.dirty() >= 0)
         return status("请先保存或关闭其他未保存的标签页", true);
@@ -877,24 +946,21 @@ async function run(action: string, path?: string) {
   }
 }
 for (const button of document.querySelectorAll<HTMLButtonElement>(
-  "header button:not([popovertarget]), #conflict button, #missing button",
+  "#conflict button, #missing button",
 )) {
   button.onmousedown = (e) => e.preventDefault();
   button.onclick = () => void run(button.dataset.action ?? button.id);
 }
-get("tools").onclick = (e) => {
-  const action = (e.target as HTMLElement).closest("button")?.dataset.command;
-  if (action) {
-    get("tools").hidePopover();
-    view.focus();
-    void run(action);
-  }
-};
 document.addEventListener(
   "keydown",
   (e) => {
     if (!document.querySelector("dialog[open]")) {
-      if (e.key === "Escape" && !view.hasFocus) focusMode(false);
+      if (
+        e.key === "Escape" &&
+        !view.hasFocus &&
+        !view.dom.contains(e.target as Node)
+      )
+        focusMode(false);
       if (e.key === "F8" || e.key === "F11") {
         e.preventDefault();
         void run(e.key === "F8" ? "focus" : "fullscreen");
@@ -914,6 +980,7 @@ document.addEventListener(
         s: e.shiftKey ? "as" : "save",
         n: "new",
         "/": "mode",
+        h: "replace",
         f: e.shiftKey ? "full-search" : "find",
         p: e.shiftKey ? "print" : "quick",
         t: "tab",
