@@ -915,6 +915,41 @@ try {
   console.log(
     "Quoted paste, multiline indent, empty code and reference editing passed",
   );
+  // Compound flowcharts follow the edges even when groups are declared in reverse.
+  await changeDisk(
+    [
+      "```mermaid",
+      "flowchart LR",
+      "subgraph last",
+      "direction TD",
+      "C --> Z",
+      "end",
+      "subgraph middle",
+      "B --> D",
+      "end",
+      "subgraph first",
+      "A",
+      "end",
+      "A -->|send| B",
+      "D --> C",
+      "C -.->|retry| A",
+      "```",
+      "",
+    ].join("\n"),
+  );
+  await wait("[data-node=Z]");
+  const [a, b, d, c, z] = await page.evaluate(() =>
+    ["A", "B", "D", "C", "Z"].map((id) => {
+      const { x, y, width, height } = document
+        .querySelector('[data-node="' + id + '"]')
+        .getBBox();
+      return { x: x + width / 2, y: y + height / 2 };
+    }),
+  );
+  assert.ok(a.x < b.x && b.x < d.x && d.x < c.x);
+  assert.ok([b, d, c].every((point) => point.y === a.y));
+  assert.ok(c.x === z.x && c.y < z.y);
+  console.log("Compound Mermaid layout through the editor passed");
   assert.deepEqual(errors, []);
   console.log(
     "Round trip, diagrams, IME, clipboard, history, find, cursor, scroll and save errors passed",

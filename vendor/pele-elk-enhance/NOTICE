@@ -1,0 +1,10 @@
+@yceachan/pele-elk-enhance 0.2.0 (MIT)
+https://github.com/yceachan/pele-elk-enhance/tree/83e908b3b11036b33d6d22f9e18edf3dce4307cd
+ycant loads the worker via Vite's asset URL in src/flow.ts.
+
+This package includes the unmodified elkjs 0.12.2 layout worker, distributed
+under EPL-2.0 (licenses/ELK-LICENSE.md). Corresponding sources and build scripts:
+https://github.com/kieler/elkjs/tree/0.12.2
+https://github.com/eclipse-elk/elk
+Pele 1.8.0 (MIT), KaTeX (MIT) and DOMPurify (MPL-2.0 OR Apache-2.0)
+are installed separately through npm. See package-lock.json for exact versions.

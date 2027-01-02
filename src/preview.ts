@@ -20,7 +20,7 @@ import { frontMatter, markdown, outline, writingKeys } from "./markdown";
 import { CopyCode, highlight, codeRanges, codeSelection } from "./code";
 import { destinations, localImage, type Destination } from "./links";
 import type { Tree } from "@lezer/common";
-import { mount } from "pele-elk-enhance";
+import { mount } from "../vendor/pele-elk-enhance/src";
 import { invoke } from "@tauri-apps/api/core";
 import { Table } from "./table";
 import { mathTooltip, renderMath } from "./math";

@@ -31,9 +31,9 @@
     "license": "MIT",
     "licenseFile": "../LICENSE",
     "resources": {
-      "../node_modules/pele-elk-enhance/LICENSE": "licenses/pele-elk-enhance-MIT",
-      "../node_modules/pele-elk-enhance/NOTICE": "licenses/NOTICE",
-      "../node_modules/pele-elk-enhance/dist/ELK-LICENSE.md": "licenses/ELK-LICENSE.md"
+      "../vendor/pele-elk-enhance/LICENSE": "licenses/pele-elk-enhance-MIT",
+      "../vendor/pele-elk-enhance/NOTICE": "licenses/NOTICE",
+      "../node_modules/elkjs/LICENSE.md": "licenses/ELK-LICENSE.md"
     },
     "shortDescription": "Live Markdown editor with orthogonal diagrams",
     "icon": [

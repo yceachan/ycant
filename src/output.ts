@@ -1,5 +1,5 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
-import { render } from "pele-elk-enhance";
+import { render } from "../vendor/pele-elk-enhance/src";
 import DOMPurify from "dompurify";
 import { marked } from "marked";
 import katex from "katex";
