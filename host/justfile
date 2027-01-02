@@ -9,13 +9,24 @@ doctor:
 doctor:
     powershell.exe -NoProfile -NonInteractive -File host/windows.ps1 doctor
 
+# The Windows release workflow also runs install to verify the NSIS package.
+install_flags := if env("CI", "") == "" {
+    "-- --config profile.release.package.ycant.incremental=true --config profile.release.package.ycant.codegen-units=64"
+} else {
+    ""
+}
+
 [linux]
-package:
-    npm run tauri -- build --ci --bundles rpm
+[windows]
+package: (_package "")
+
+[linux]
+_package flags:
+    npm run tauri -- build --ci --bundles rpm {{flags}}
 
 # Install or replace the local build with Fedora's package manager.
 [linux]
-install: package
+install: (_package install_flags)
     #!/usr/bin/env bash
     set -euo pipefail
     version=$(node -p 'require("./src-tauri/tauri.conf.json").version')
@@ -29,11 +40,11 @@ uninstall:
     sudo dnf remove ycant
 
 [windows]
-package:
-    npm run tauri -- build --ci --bundles nsis
+_package flags:
+    npm run tauri -- build --ci --bundles nsis {{flags}}
 
 [windows]
-install: package
+install: (_package install_flags)
     powershell.exe -NoProfile -NonInteractive -File host/windows.ps1 install
 
 [windows]

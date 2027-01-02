@@ -46,6 +46,8 @@ just install                    # 退出应用后构建并安装（卸载：just
 
 后续更新时，退出 ycant，在源码目录执行 `just update`。命令会用 `git pull --ff-only` 快进当前分支，再调用 `host::install` 重新构建并安装。拉取失败时不会执行安装。
 
+本地 `just install` 和 `just update` 为 ycant 主程序启用 Rust 增量编译。首次构建建立缓存，后续升级可复用同一源码目录的 `src-tauri/target`。前端资源仍需打入可执行文件。`just package` 和 CI 使用正式发行配置。
+
 ### 发布
 
 在干净的工作区执行 `just release`，将当前提交按 [Tauri 配置](src-tauri/tauri.conf.json) 中的版本号推送为 `origin` 上的 `v<版本号>` 标签。[Desktop 工作流](.github/workflows/desktop.yml) 在编辑器测试和各平台构建检查通过后创建 GitHub Release，附上四种安装包、校验值和提交号。
