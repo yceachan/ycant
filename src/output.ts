@@ -4,6 +4,7 @@ import DOMPurify from "dompurify";
 import { marked } from "marked";
 import katex from "katex";
 import { forMarked, frontMatter, markdown } from "./markdown";
+import flowchartCSS from "./flowchart.css?inline";
 import { imageBlob } from "./images";
 
 async function save(name: string, kind: string, blob: Blob) {
@@ -15,6 +16,15 @@ async function diagram(source: string) {
   const doc = new DOMParser().parseFromString(svg, "image/svg+xml");
   const el = doc.documentElement;
   if (el.localName !== "svg") throw Error("无法解析图表");
+  if (el.classList.contains("pele-flowchart")) {
+    // Standalone SVGs and <img> documents cannot inherit the editor stylesheet.
+    const palette = getComputedStyle(document.documentElement);
+    for (const key of ["--paper", "--wash", "--ink", "--muted", "--accent"])
+      el.style.setProperty(key, palette.getPropertyValue(key));
+    const style = doc.createElementNS(el.namespaceURI, "style");
+    style.textContent = flowchartCSS;
+    el.prepend(style);
+  }
   el.setAttribute("width", String(width));
   el.setAttribute("height", String(height));
   return new Blob([new XMLSerializer().serializeToString(el)], {

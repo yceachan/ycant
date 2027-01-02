@@ -46,6 +46,7 @@ import { Source } from "./document";
 import { preview, toggle } from "./preview";
 import "katex/dist/katex.min.css";
 import "./style.css";
+import "./flowchart.css";
 
 const get = (id: string) => document.getElementById(id)!;
 type Note = { path: string; text: string };

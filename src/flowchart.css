@@ -1,0 +1,31 @@
+.pele-flowchart {
+  --pele-bg: var(--paper);
+  --pele-fg: black;
+  --pele-surface: var(--paper);
+  --pele-border: var(--muted);
+  --pele-node-width: 0.95;
+  --pele-line: color-mix(in srgb, var(--ink) 72%, var(--muted));
+  --pele-feedback: var(--accent);
+  --pele-feedback-dash: none;
+}
+.pele-flowchart [data-group] {
+  --pele-surface: color-mix(in srgb, var(--wash) 73%, var(--paper));
+  --pele-border: none;
+}
+.pele-flowchart [data-group] rect {
+  rx: 7px;
+  ry: 7px;
+}
+.pele-flowchart [data-group] text {
+  font-weight: 550;
+}
+.pele-flowchart [data-node].pele-feedback {
+  --pele-surface: color-mix(in srgb, var(--pele-feedback) 12%, var(--paper));
+  --pele-node-width: 1.35;
+}
+.pele-flowchart [data-label] {
+  --pele-bg: none;
+}
+.pele-flowchart [data-label] text {
+  font-size: 13px;
+}

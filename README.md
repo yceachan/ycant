@@ -10,7 +10,7 @@
 
 `ycant` 是对`typora` 的`tarui` 跨平台开源免费平替方案，旨在保证typora同款LaTex、图床、实时编辑等优秀特性的同时，提供更好的Linux中文输入法支持、mermaid渲染表现力等。 
 
-- Mermaid 流程图使用 [pele-elk-enhance 0.2.0](vendor/pele-elk-enhance/NOTICE) 的随附源码。编辑器和导出共用同一套 ELK 布局，串联的子图可独立排版，并沿主路径对齐。
+- Mermaid 流程图使用 [pele-elk-enhance](vendor/pele-elk-enhance/NOTICE) 的随附源码。编辑器和导出共用同一套 ELK 布局和[主题样式](src/flowchart.css)，串联的子图可独立排版，并沿主路径对齐。配色与单图覆盖见[引擎的 CSS 指南](https://github.com/yceachan/pele-elk-enhance/blob/main/docs/flowchart-css.md)。
   - see it looks :
 ![图片](https://ali-oss-yceachan.oss-cn-chengdu.aliyuncs.com/img-bed-typora/ycant-P8fkRd.png)
 - 主要在`fedora` ; `windows` 平台上维护，提供`rpm`、`win`、`appimage`、`deb` 分发。

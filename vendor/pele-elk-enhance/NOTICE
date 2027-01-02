@@ -1,5 +1,5 @@
 @yceachan/pele-elk-enhance 0.2.0 (MIT)
-https://github.com/yceachan/pele-elk-enhance/tree/83e908b3b11036b33d6d22f9e18edf3dce4307cd
+https://github.com/yceachan/pele-elk-enhance/tree/a37245f7a696cd04cd94eb6668393611e34e0905
 ycant loads the worker via Vite's asset URL in src/flow.ts.
 
 This package includes the unmodified elkjs 0.12.2 layout worker, distributed

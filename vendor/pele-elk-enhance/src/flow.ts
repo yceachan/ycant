@@ -132,7 +132,12 @@ export async function flow(m: Model, dark: boolean, uid: string) {
         "#dff3ed",
         "#fff1e2",
       ];
-  const [bg, fill, border, fg, line, accent, green, orange] = colors;
+  const [paper, fill, border, ink, wire, accent, green, orange] = colors;
+  const bg = `var(--pele-bg, ${paper})`;
+  const fg = `var(--pele-fg, ${ink})`;
+  const line = `var(--pele-line, ${wire})`;
+  const feedbackClass = ' class="pele-feedback"';
+  const feedbackStroke = `var(--pele-feedback, ${accent})`;
   const text = new Map<string, Label>(),
     sizes = new Map<string, Box>();
   const topology = order(m);
@@ -203,8 +208,8 @@ export async function flow(m: Model, dark: boolean, uid: string) {
       h = n.height!;
     Object.assign(box, { x, y, width: w, height: h });
     const l = text.get(key)!;
-    const source = m.edges.some((e) => back.has(e) && e.start === key);
-    const join = m.edges.filter((e) => e.end === key).length >= 3;
+    const source = !g && m.edges.some((e) => back.has(e) && e.start === key);
+    const join = !g && m.edges.filter((e) => e.end === key).length >= 3;
     const css = style([
       ...(m.classes.get("default")?.styles ?? []),
       ...(node?.classes ?? g?.classes ?? []).flatMap(
@@ -212,20 +217,30 @@ export async function flow(m: Model, dark: boolean, uid: string) {
       ),
       ...(node?.styles ?? []),
     ]);
-    const base = css.fill ?? (g ? bg : source ? orange : join ? green : fill);
+    const base =
+      css.fill ??
+      `var(--pele-surface, ${g ? bg : source ? orange : join ? green : fill})`;
     const stroke =
-      css.stroke ?? (g ? border : source ? accent : join ? "#318573" : border);
+      css.stroke ??
+      (source
+        ? feedbackStroke
+        : `var(--pele-border, ${join ? "#318573" : border})`);
     const color =
-      css.color ?? (css.fill && !css.fill.startsWith("none") ? "#243946" : fg);
+      css.color ??
+      (css.fill && !css.fill.startsWith("none")
+        ? "var(--pele-fg, #243946)"
+        : fg);
     const svg =
       "<g data-" +
       (g ? "group" : "node") +
       '="' +
       esc(key) +
-      '"><g stroke="' +
+      '"' +
+      (source ? feedbackClass : "") +
+      '><g stroke="' +
       stroke +
       '" stroke-width="' +
-      (css["stroke-width"] ?? 1) +
+      (css["stroke-width"] ?? (g ? 1 : "var(--pele-node-width, 1)")) +
       '" stroke-dasharray="' +
       (css["stroke-dasharray"] ?? (g ? "5 3" : "none")) +
       '" fill="' +
@@ -261,12 +276,16 @@ export async function flow(m: Model, dark: boolean, uid: string) {
       ...e.classes.flatMap((c) => m.classes.get(c)?.styles ?? []),
       ...(e.style ?? []),
     ]);
-    const stroke = css.stroke ?? (feedback ? accent : line);
+    const stroke = css.stroke ?? (feedback ? feedbackStroke : line);
+    const edgeClass = feedback ? feedbackClass : "";
+    const dash = e.stroke === "dotted" ? "4 4" : "none";
     const arrow = e.type ?? "arrow_point";
     const marker = uid + "a" + i;
     if (arrow !== "arrow_open")
       edgesSVG +=
-        '<defs><marker id="' +
+        "<defs><marker" +
+        edgeClass +
+        ' id="' +
         marker +
         '" markerWidth="9" markerHeight="9" refX="8" refY="4.5" markerUnits="userSpaceOnUse" orient="auto-start-reverse" fill="' +
         stroke +
@@ -290,7 +309,9 @@ export async function flow(m: Model, dark: boolean, uid: string) {
         contact(s.endPoint, sizes.get(e.end)!),
       ];
       edgesSVG +=
-        '<polyline data-edge="' +
+        "<polyline" +
+        edgeClass +
+        ' data-edge="' +
         i +
         '" data-from="' +
         esc(e.start) +
@@ -305,7 +326,8 @@ export async function flow(m: Model, dark: boolean, uid: string) {
         '" stroke-width="' +
         (css["stroke-width"] ?? (e.stroke === "thick" ? 3 : 1.35)) +
         '" stroke-dasharray="' +
-        (css["stroke-dasharray"] ?? (e.stroke === "dotted" ? "4 4" : "none")) +
+        (css["stroke-dasharray"] ??
+          (feedback ? `var(--pele-feedback-dash, ${dash})` : dash)) +
         '"' +
         (arrow.startsWith("double")
           ? ' marker-start="url(#' + marker + ')"'
@@ -316,7 +338,9 @@ export async function flow(m: Model, dark: boolean, uid: string) {
     const l = edge.labels?.[0];
     if (l)
       labelsSVG +=
-        '<g data-label="' +
+        "<g" +
+        edgeClass +
+        ' data-label="' +
         i +
         '"><rect x="' +
         l.x +
@@ -332,12 +356,12 @@ export async function flow(m: Model, dark: boolean, uid: string) {
         labels[i].draw(
           l.x! + l.width! / 2,
           l.y! + l.height! / 2,
-          css.color ?? fg,
+          css.color ?? (feedback ? `var(--pele-feedback, ${fg})` : fg),
         ) +
         "</g>";
   }
   const svg =
-    '<svg xmlns="http://www.w3.org/2000/svg" role="img" width="' +
+    '<svg xmlns="http://www.w3.org/2000/svg" class="pele-flowchart" role="img" width="' +
     width +
     '" height="' +
     height +

@@ -578,20 +578,37 @@ try {
   );
   console.log("Reading modes, cursor, scroll, folding and statistics passed");
   await note(
-    "# 学术笔记\n\n出处[^1]\n\n[^1]: 资料来源\n\n[TOC]\n\n$\\alpha + 1$\n\n```mermaid\nflowchart LR\nA --> B\n```\n\n<script>throw Error('unsafe')</script>\n\n" +
+    "# 学术笔记\n\n出处[^1]\n\n[^1]: 资料来源\n\n[TOC]\n\n$\\alpha + 1$\n\n```mermaid\nflowchart LR\nA -->|提交| B\nB -.->|重试| A\n```\n\n<script>throw Error('unsafe')</script>\n\n" +
       "正文\n\n".repeat(120) +
       "尾页\n\n" +
       mixed +
       "\n\n`**示例 **`",
   );
-  await wait(".diagram svg");
+  const chart = await wait(".diagram svg");
+  const colors = await chart.evaluate((svg) => {
+    const paint = (selector) => getComputedStyle(svg.querySelector(selector));
+    return [
+      paint('[data-node="B"] > g').stroke,
+      paint('[data-feedback="true"]').stroke,
+      paint('[data-label="1"] text').fill,
+      paint('[data-label="0"] text').fill,
+    ];
+  });
+  assert.deepEqual(colors, [
+    "rgb(164, 93, 71)",
+    "rgb(164, 93, 71)",
+    "rgb(164, 93, 71)",
+    "rgb(0, 0, 0)",
+  ]);
   for (const kind of ["svg", "png"]) {
     await click(".diagram button:has-text('" + kind.toUpperCase() + "')");
     await page.waitForFunction((k) => window.exports?.[k], kind);
   }
   const data = async (k) =>
     Buffer.from(await page.evaluate((k) => window.exports[k], k));
-  assert.match((await data("svg")).toString(), /<svg/);
+  const exported = (await data("svg")).toString();
+  assert.match(exported, /<style[^>]*>.*--pele-feedback/s);
+  assert.match(exported, /--accent:\s*#a45d47/);
   const png = await data("png");
   assert.equal(png.toString("ascii", 1, 4), "PNG");
   assert.ok(png.readUInt32BE(16) > 50);
